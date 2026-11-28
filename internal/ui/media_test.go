@@ -46,7 +46,7 @@ func newMediaDevice(t *testing.T, dev *session.Fake) *mediaHarness {
 	srv := idertest.Start(t, idertest.Options{Username: "admin", Password: "pw"})
 	dev.FP, dev.IDERAddr, dev.IDERUser, dev.IDERPassword = fp, srv.Addr, "admin", "pw"
 	dev.Cfg.Settings.Features.IDER = true
-	h := &mediaHarness{deviceHarness: newDevice(t, test.NewTempApp(t), dev, true), srv: srv,
+	h := &mediaHarness{deviceHarness: newDevice(t, newTestApp(t), dev, true), srv: srv,
 		events: make(chan string, 256), bootGo: make(chan struct{}), peers: make(chan *idertest.Peer, 4), asked: make(chan func(string, bool), 4),
 		clock: time.Now()}
 	h.m = h.d.media
@@ -193,7 +193,8 @@ func (h *mediaHarness) releaseBoot(t *testing.T) {
 }
 
 // tapBoot taps "Boot from ISO on next start" and waits for the session call. The call waits
-// until the tap has returned: the test driver runs fyne.Do at once.
+// until the tap has returned: the tap runs on the test goroutine, which applies the
+// posted callbacks only while it waits.
 func (h *mediaHarness) tapBoot(t *testing.T) {
 	t.Helper()
 	h.tapItem(t, itemBoot)
@@ -847,7 +848,7 @@ func TestExitWaitsForUnmounting(t *testing.T) {
 	}
 	interceptOf(h.d.win)()
 	test.Tap(h.question(t, "An ISO is still mounted")[1])
-	if !h.d.exitWork.wait(5 * time.Second) {
+	if !h.d.exitWork.wait(5 * time.Second * raceScale) {
 		t.Fatal("unmounting did not finish")
 	}
 	if _, cl := dev.ISOCalls(); cl != 1 || len(cachedISOs(t)) != 0 {
@@ -880,7 +881,7 @@ func TestExitWaitsForACancelledFolderBuild(t *testing.T) {
 		t.Fatal("did not wait for the build")
 	}
 	close(release)
-	if !h.d.exitWork.wait(5*time.Second) || len(cachedISOs(t)) != 0 {
+	if !h.d.exitWork.wait(5*time.Second*raceScale) || len(cachedISOs(t)) != 0 {
 		t.Fatalf("images %v", cachedISOs(t))
 	}
 }
@@ -917,7 +918,7 @@ func TestCloseWhileSettingTheBootOptionClearsItAfterwards(t *testing.T) {
 	if cl := take(t, clearsAtBoot); cl != 0 {
 		t.Fatalf("ClearISOBoot ran before NextBootFromISO (%d)", cl)
 	}
-	if !h.d.exitWork.wait(5 * time.Second) {
+	if !h.d.exitWork.wait(5 * time.Second * raceScale) {
 		t.Fatal("unmounting did not finish")
 	}
 	if n, cl := dev.ISOCalls(); n != 1 || cl != 1 {

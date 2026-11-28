@@ -37,7 +37,7 @@ func newKVMDevice(t *testing.T, dev *sessionFake, opts kvmtest.Options) *kvmHarn
 	kvmClosedSettle = func(v *kvmView) { v.loops.Wait() } // the loop's kvmEnded finishes before send runs
 	t.Cleanup(func() { kvmClosedSettle = old })
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	if opts.Updates == nil {
 		opts.Updates = [][]byte{redUpdate(128, 64)}
 	}
@@ -90,11 +90,11 @@ func (h *kvmHarness) disconnect(t *testing.T) {
 	h.loopsDone(t)
 }
 
-// loopsDone waits until no frame loop runs any more, kvmEnded included. In tests fyne.Do runs
-// inline, so the loop goroutine lays out the window itself when the session ends (endKVM,
-// resumeCheck); the test must not touch the window meanwhile (one global ThemeOverride stack
-// in Fyne, see viewsOnly). Call it only when no session is expected to run, so not while a
-// reconnect or resume is due.
+// loopsDone waits until no frame loop runs any more, kvmEnded included. In tests fyne.Do posts
+// to the callback queue, which only the test goroutine runs (this wait included); the loop
+// goroutine's last posts are applied there. The test must not touch the window before this
+// returns (one global ThemeOverride stack in Fyne, see viewsOnly). Call it only when no
+// session is expected to run, so not while a reconnect or resume is due.
 func (h *kvmHarness) loopsDone(t *testing.T) {
 	t.Helper()
 	done := make(chan struct{})
@@ -467,7 +467,7 @@ func TestPowerOffAndCycleCloseKVMFirst(t *testing.T) {
 			t.Cleanup(release) // a failed check must not leave the fake blocked
 			dev.PowerGate = gate
 			h.d.execute(act)
-			deadline := time.Now().Add(5 * time.Second)
+			deadline := time.Now().Add(5 * time.Second * raceScale)
 			for !dev.PowerStarted() && time.Now().Before(deadline) {
 				uiSleep(10 * time.Millisecond)
 			}

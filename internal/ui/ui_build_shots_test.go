@@ -254,7 +254,7 @@ func newUIShots(t *testing.T, dir string) *uiShots {
 	t.Setenv("XDG_CACHE_HOME", cache)
 	t.Setenv("HOME", cache)
 
-	h := &uiShots{t: t, dir: dir, a: test.NewTempApp(t), loaded: make(chan func(), 64), errs: make(chan error, 16),
+	h := &uiShots{t: t, dir: dir, a: newTestApp(t), loaded: make(chan func(), 64), errs: make(chan error, 16),
 		kvmChanged: make(chan struct{}, 8), frames: make(chan struct{}, 16), media: make(chan string, 256),
 		conChanged: make(chan struct{}, 16), iderPeers: make(chan *idertest.Peer, 2), solPeers: make(chan *soltest.Peer, 2),
 		readAt: time.Date(2026, 11, 11, 18, 52, 0, 0, time.Local)}

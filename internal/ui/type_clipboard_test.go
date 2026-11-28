@@ -404,27 +404,21 @@ func TestTypeClipboardDropsLiveKeysWhileRunning(t *testing.T) {
 }
 
 // Disconnecting while characters are typed closes the session only after the sender goroutine
-// has left typing.Type, so its last key-up is not sent into a closed socket.
+// has left typing.Type, so its last key-up is not sent into a closed socket. The sender is held
+// inside typing.Type by the pause that a dead key (not cancellable) puts between its two
+// strokes: progress callbacks only post to the callback queue and cannot hold the sender.
 func TestTypeClipboardDisconnectWaitsForSenderBeforeClosing(t *testing.T) {
-	h := newClipDevice(t, strings.Repeat("A", 300), &favorites.Favorite{Layout: "us"})
-	h.d.typeDelay = time.Millisecond
-	inHook, release := make(chan struct{}), make(chan struct{})
-	h.d.onTypeProgress = func(done, _ int) {
-		if done == 4 {
-			close(inHook)
-			<-release // the sender goroutine is still inside typing.Type
-		}
-	}
+	h := newClipDevice(t, "^", nil)
+	h.d.typeDelay = 1500 * time.Millisecond
 	test.Tap(h.d.clipBtn)
-	recv(t, inHook)
+	waitInput(t, h.srv, 2) // the dead key is out; the sender sleeps before the Space
 	h.d.disconnectKVM()
 	if _, ok := takeWithin(h.changed, 300*time.Millisecond); ok {
 		t.Fatal("session closed while the sender goroutine was still typing")
 	}
-	close(release)
 	recv(t, h.done)
 	recv(t, h.changed) // kvmEnded
-	for _, sym := range []uint32{typing.KeyShiftL, 'A'} {
+	for _, sym := range []uint32{'`', typing.KeySpace} {
 		if d, u := h.count(sym, true), h.count(sym, false); d != u || d == 0 {
 			t.Fatalf("keysym %#x: %d down, %d up", sym, d, u)
 		}

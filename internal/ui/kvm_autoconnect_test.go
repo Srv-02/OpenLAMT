@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"fyne.io/fyne/v2/test"
 	models "github.com/device-management-toolkit/go-wsman-messages/v2/pkg/wsman/cim/models"
 
 	"github.com/Srv-02/openlamt/internal/amt"
@@ -53,7 +52,7 @@ func autoDeviceErr(t *testing.T, dev *sessionFake, global bool, fav *favorites.F
 func autoDeviceSetup(t *testing.T, dev *sessionFake, global bool, store fakeFavorites, statusErr error, noStore ...bool) (*kvmHarness, chan struct{}) {
 	t.Helper()
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	srv := kvmtest.Start(t, kvmtest.Options{Updates: [][]byte{redUpdate(128, 64)}, Username: "admin", Password: "pw"})
 	dev.FP, dev.KVMAddr, dev.KVMUser, dev.KVMPassword = fp, srv.Addr, "admin", "pw"
 	h := &kvmHarness{deviceHarness: newDevice(t, a, dev, true), srv: srv,
@@ -91,9 +90,9 @@ func autoDeviceSetup(t *testing.T, dev *sessionFake, global bool, store fakeFavo
 	} else {
 		loaded <- struct{}{} // loadQuality returns early without a store
 	}
-	// Show itself, but without its poller: the test driver runs fyne.Do on the calling
-	// goroutine, so a running poller would race with the favorite's goroutine on the window
-	// state. Status reads are fed through apply instead.
+	// Show itself, but without its poller: a running poller would post its status
+	// reads to the callback queue between the test's own steps and change the window state
+	// under the favorite's goroutine. Status reads are fed through apply instead.
 	h.d.startPoller = func() {}
 	h.d.Show()
 	return h, loaded

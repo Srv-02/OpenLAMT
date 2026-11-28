@@ -151,13 +151,15 @@ func TestManualKVMChoiceEndsResume(t *testing.T) {
 	h.noResume(t, 1)
 
 	h.connect(t, false)
-	dev.SetStatus(statusOff)
-	h.d.execute(amt.PowerOff)
+	h.d.execute(amt.PowerOff) // the fake still reads as on: a device takes a moment to go off
 	recv(t, h.actionDone)
 	recv(t, h.changed)
 	h.loopsDone(t)
-	h.connect(t, false) // the user connects while the device is off (the fake accepts) ...
+	h.readNow(t)        // the read that follows the action has arrived, whatever the scheduler does
+	h.connect(t, false) // the user connects while the resume is pending ...
 	h.disconnect(t)     // ... and disconnects again
+	dev.SetStatus(statusOff)
+	h.readNow(t) // read as off: a pending resume would now be free to run at the next "on"
 	dev.SetStatus(statusOn)
 	h.d.execute(amt.PowerOn)
 	recv(t, h.actionDone)

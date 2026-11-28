@@ -85,20 +85,23 @@ type viewHarness struct {
 	w      fyne.Window
 	frames chan struct{}
 	ended  chan error
+	t      *testing.T
 }
 
 func newView(t *testing.T) *viewHarness {
 	t.Helper()
 	englishUI(t)
-	test.NewTempApp(t)
-	h := &viewHarness{v: newKVMView(newKeyMapper("linux", func() bool { return true })), frames: make(chan struct{}, 16), ended: make(chan error, 1)}
+	newTestApp(t)
+	h := &viewHarness{v: newKVMView(newKeyMapper("linux", func() bool { return true })), frames: make(chan struct{}, 16), ended: make(chan error, 1), t: t}
 	h.w = test.NewTempWindow(t, h.v)
 	h.w.Resize(fyne.NewSize(400, 300))
-	h.v.onFrame = func() { h.frames <- struct{}{} }
+	h.v.onFrame = func() { signal(h.frames) }
 	return h
 }
 
-func (h *viewHarness) attach(c *kvm.Client) { h.v.attach(c, func(err error) { h.ended <- err }) }
+func (h *viewHarness) attach(c *kvm.Client) {
+	h.v.attach(c, func(err error) { hook(h.t, h.ended, err) })
+}
 
 func TestFitRectAndToFramebuffer(t *testing.T) {
 	pos, size := fitRect(fyne.NewSize(400, 300), 128, 64)
@@ -145,7 +148,7 @@ func TestViewShowsFrameLetterboxed(t *testing.T) {
 		t.Fatalf("image at %v %v, want %v %v (view %v)", h.v.img.Position(), h.v.img.Size(), wantPos, wantSize, h.v.Size())
 	}
 	c.Close()
-	if err := <-h.ended; !errors.Is(err, kvm.ErrClosed) {
+	if err := take(t, h.ended); !errors.Is(err, kvm.ErrClosed) {
 		t.Fatalf("ended with %v", err)
 	}
 }
@@ -189,12 +192,12 @@ func TestViewForwardsKeysMouseAndWheel(t *testing.T) {
 			t.Fatalf("message %d: got %x want %x", i, got[i], want[i])
 		}
 	}
-	time.Sleep(20 * time.Millisecond)
+	uiSleep(20 * time.Millisecond)
 	if n := len(inputMessages(srv)); n != len(want) {
 		t.Fatalf("%d messages, want %d", n, len(want))
 	}
 	c.Close()
-	<-h.ended
+	take(t, h.ended)
 }
 
 // The glfw driver never focuses on a click (window.go:536-549): the view does it in MouseDown.
@@ -208,7 +211,7 @@ func TestViewClickFocusesAndFocusGatesMouse(t *testing.T) {
 	centre := fyne.NewPos(h.v.Size().Width/2, h.v.Size().Height/2)
 	h.v.MouseMoved(&desktop.MouseEvent{PointEvent: fyne.PointEvent{Position: centre}})
 	h.v.Scrolled(&fyne.ScrollEvent{PointEvent: fyne.PointEvent{Position: centre}, Scrolled: fyne.NewDelta(0, 25)})
-	time.Sleep(20 * time.Millisecond)
+	uiSleep(20 * time.Millisecond)
 	if n := len(inputMessages(srv)); n != 0 {
 		t.Fatalf("%d messages without focus", n)
 	}
@@ -223,7 +226,7 @@ func TestViewClickFocusesAndFocusGatesMouse(t *testing.T) {
 		t.Fatalf("messages %x", got)
 	}
 	c.Close()
-	<-h.ended
+	take(t, h.ended)
 }
 
 // A button released outside the view goes to the object under the cursor (window.go:613-630):
@@ -243,12 +246,12 @@ func TestViewMouseOutReleasesButtons(t *testing.T) {
 	if !bytes.Equal(got[0], pointerMsg(x, y, byte(kvm.ButtonRight))) || !bytes.Equal(got[1], pointerMsg(x, y, 0)) {
 		t.Fatalf("messages %x", got)
 	}
-	time.Sleep(20 * time.Millisecond)
+	uiSleep(20 * time.Millisecond)
 	if n := len(inputMessages(srv)); n != 2 || h.v.buttons != 0 {
 		t.Fatalf("%d messages, buttons %v", n, h.v.buttons)
 	}
 	c.Close()
-	<-h.ended
+	take(t, h.ended)
 }
 
 // macOS reports Caps Lock only on a state change (cocoa_window.m flagsChanged): each event is
@@ -272,7 +275,7 @@ func TestViewMacCapsLockIsOneFullPressPerEvent(t *testing.T) {
 		}
 	}
 	c.Close()
-	<-h.ended
+	take(t, h.ended)
 }
 
 func TestViewFocusLostReleasesHeldKeysAndButtons(t *testing.T) {
@@ -294,7 +297,7 @@ func TestViewFocusLostReleasesHeldKeysAndButtons(t *testing.T) {
 	h.v.detach() // nothing held any more: no further messages
 	h.v.KeyDown(ev(30, ""))
 	h.v.MouseMoved(&desktop.MouseEvent{PointEvent: fyne.PointEvent{Position: pos}})
-	time.Sleep(20 * time.Millisecond)
+	uiSleep(20 * time.Millisecond)
 	if n := len(inputMessages(srv)); n != 4 {
 		t.Fatalf("%d messages after detach", n)
 	}
@@ -302,20 +305,18 @@ func TestViewFocusLostReleasesHeldKeysAndButtons(t *testing.T) {
 		t.Fatal("detach did not hide the image")
 	}
 	c.Close()
-	<-h.ended
+	take(t, h.ended)
 }
 
 func TestViewReusesBuffersAndFollowsResize(t *testing.T) {
 	h := newView(t)
 	second := kvmtest.FramebufferUpdate(kvmtest.DesktopSizeRect(64, 32))
 	c, _ := startKVM(t, redUpdate(128, 64), redUpdate(128, 64), second)
-	widths := make(chan int, 16) // width of the shown frame; updates may coalesce in WaitFrame, even before attach
-	h.v.onFrame = func() { widths <- h.v.front.Rect.Dx() }
+	shown := make(chan struct{}, 16) // a frame was shown; updates may coalesce in WaitFrame, even before attach
+	h.v.onFrame = func() { signal(shown) }
 	h.attach(c)
-	for w := 0; w != 64; {
-		select {
-		case w = <-widths:
-		case <-time.After(2 * time.Second):
+	for h.v.front == nil || h.v.front.Rect.Dx() != 64 {
+		if _, ok := takeWithin(shown, 2*time.Second*raceScale); !ok {
 			t.Fatal("resized frame not shown")
 		}
 	}
@@ -326,12 +327,12 @@ func TestViewReusesBuffersAndFollowsResize(t *testing.T) {
 		t.Fatal("the previous frame must survive as back buffer")
 	}
 	c.Close()
-	<-h.ended
+	take(t, h.ended)
 }
 
 func TestDragBarStaysInsideWidth(t *testing.T) {
 	englishUI(t)
-	test.NewTempApp(t)
+	newTestApp(t)
 	b := newDragBar(widget.NewButton("A", nil), widget.NewButton("B", nil))
 	layer := b.layer()
 	layer.Resize(fyne.NewSize(500, 400)) // the layout centres the bar once the final width is known
@@ -376,7 +377,7 @@ func TestViewWithoutSessionTakesNoFocusOrTab(t *testing.T) {
 		t.Fatal("view with client refuses Tab")
 	}
 	c.Close()
-	<-h.ended
+	take(t, h.ended)
 }
 
 // The image must stay a visible, canvas-registered object, otherwise img.Refresh does nothing

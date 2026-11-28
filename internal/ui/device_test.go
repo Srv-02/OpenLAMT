@@ -64,22 +64,14 @@ func newDevice(t *testing.T, a fyne.App, dev *session.Fake, tls bool) *deviceHar
 
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatal("condition not met in time")
-		}
-		time.Sleep(2 * time.Millisecond)
+	if !uiWait(uiTimeout, cond) {
+		t.Fatal("condition not met in time")
 	}
 }
 
 func recv(t *testing.T, ch chan struct{}) {
 	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timeout")
-	}
+	take(t, ch)
 }
 
 func TestHeaderShowsStatusAndTLSWarning(t *testing.T) {

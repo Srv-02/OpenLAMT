@@ -25,7 +25,7 @@ func newManageDevice(t *testing.T, dev *session.Fake) *manageDevice {
 	t.Helper()
 	englishUI(t)
 	dev.FP = fp
-	h := &manageDevice{deviceHarness: newDevice(t, test.NewTempApp(t), dev, true), loaded: make(chan func(), 64)}
+	h := &manageDevice{deviceHarness: newDevice(t, newTestApp(t), dev, true), loaded: make(chan func(), 64)}
 	h.d.onManager = func(m *manager) {
 		m.tickEvery = 0
 		m.later = func(f func()) { h.loaded <- f }

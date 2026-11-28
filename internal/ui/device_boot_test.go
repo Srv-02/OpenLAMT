@@ -50,7 +50,7 @@ func bootWindow(t *testing.T, ps models.PowerState, info amt.BootInfo, consent b
 	}
 	bootRoute = func(string) (netip.Addr, error) { return netip.MustParseAddr("127.0.0.1"), nil }
 	t.Cleanup(func() { bootAddresses, bootRoute = oldAddrs, oldRoute })
-	h := &bootHarness{deviceHarness: newDevice(t, test.NewTempApp(t), dev, true), shown: make(chan struct{}, 4), asked: make(chan func(string, bool), 4)}
+	h := &bootHarness{deviceHarness: newDevice(t, newTestApp(t), dev, true), shown: make(chan struct{}, 4), asked: make(chan func(string, bool), 4)}
 	h.d.onConfirmShown = func() { hook(t, h.shown, struct{}{}) }
 	h.d.askConsent = func(answer func(string, bool)) func() { hook(t, h.asked, answer); return func() {} }
 	h.show(t)

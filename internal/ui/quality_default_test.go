@@ -15,7 +15,7 @@ import (
 // favorite follows it as well.
 func TestDeviceQualityDefaultFollowsGlobalSetting(t *testing.T) {
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	for _, c := range []struct {
 		name   string
 		global kvm.Quality
@@ -47,7 +47,7 @@ func TestDeviceQualityDefaultFollowsGlobalSetting(t *testing.T) {
 // Choosing a quality in the device window stores it explicitly, whatever the global setting is.
 func TestDeviceQualityMenuStoresExplicitChoice(t *testing.T) {
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	NewSettings(a.Preferences()).SetKVMQuality(kvm.QualityLow)
 	h := newDevice(t, a, &session.Fake{FP: fp}, true)
 	store := &fakeLayouts{fav: &favorites.Favorite{}}

@@ -116,7 +116,7 @@ func TestDetailStatusRowLimitedAccount(t *testing.T) {
 func TestDeviceWindowLimitedAccountTexts(t *testing.T) {
 	englishUI(t)
 	dev := &session.Fake{FP: fp, St: deniedStatus()}
-	h := newDevice(t, test.NewTempApp(t), dev, true)
+	h := newDevice(t, newTestApp(t), dev, true)
 	d := h.d
 	if d.power.Text != "Power: not allowed" || d.version.Text != "AMT: not allowed" || d.mode.Text != "Control mode: not allowed" {
 		t.Fatalf("%q %q %q", d.power.Text, d.version.Text, d.mode.Text)
@@ -149,7 +149,7 @@ func TestDeviceWindowLimitedAccountTexts(t *testing.T) {
 func TestDeviceWindowPartlyDenied(t *testing.T) {
 	englishUI(t)
 	st := amt.Status{PowerState: models.PowerStateOn, ControlMode: amt.ControlModeAdmin, Denied: amt.StatusVersion}
-	d := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, St: st}, true).d
+	d := newDevice(t, newTestApp(t), &session.Fake{FP: fp, St: st}, true).d
 	if d.power.Text != "Powered on" || d.version.Text != "AMT: not allowed" || d.mode.Text != "Control mode ACM" {
 		t.Fatalf("%q %q %q", d.power.Text, d.version.Text, d.mode.Text)
 	}
@@ -177,7 +177,7 @@ func translations(t *testing.T, lang string) map[string]string {
 // width, only the power text is shown (spec, section 6).
 func TestDeviceWindowLimitedAccountIsNotWider(t *testing.T) {
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	ref := newDevice(t, a, &session.Fake{FP: fp, St: amt.Status{}}, true).d
 	limited := newDevice(t, a, &session.Fake{FP: fp, St: deniedStatus()}, true).d
 	if ref.version.Visible() || !limited.version.Visible() {
@@ -224,7 +224,7 @@ func TestManageHeadLimitedAccount(t *testing.T) {
 func TestPowerRawAccessDeniedFaultShowsPermissionMessage(t *testing.T) {
 	englishUI(t)
 	raw := fmt.Errorf("power on: %w", amterror.NewAMTError("e:AccessDenied", "The caller is not authorized.", ""))
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, PowerErr: raw}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp, PowerErr: raw}, true)
 	h.show(t)
 	h.tapPower(t, amt.PowerOn)
 	recv(t, h.actionDone)

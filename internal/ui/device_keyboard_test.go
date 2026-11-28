@@ -15,7 +15,7 @@ import (
 func keyboardDevice(t *testing.T, fav *favorites.Favorite) (*deviceHarness, *fakeLayouts, chan struct{}) {
 	t.Helper()
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp}, true)
 	store := &fakeLayouts{fav: fav}
 	h.d.layouts = store
 	loaded := make(chan struct{}, 1)

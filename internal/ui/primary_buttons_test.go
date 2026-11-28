@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/test"
 	"github.com/Srv-02/openlamt/internal/session"
 )
 
@@ -24,7 +23,7 @@ func TestPrimaryButtonsHaveDesignMeasures(t *testing.T) {
 	t.Logf("Connect %v", sz)
 	check("Connect", "Connect", sz.Width, sz.Height)
 
-	d := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, true)
+	d := newDevice(t, newTestApp(t), &session.Fake{FP: fp}, true)
 	sz = d.d.emptyBtn.MinSize()
 	check("Connect KVM", "Connect KVM", sz.Width, sz.Height)
 }

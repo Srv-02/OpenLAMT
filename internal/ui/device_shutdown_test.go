@@ -22,7 +22,7 @@ func shutdownDevice(t *testing.T, ps models.PowerState, states []power.PowerStat
 	t.Helper()
 	englishUI(t)
 	dev := &session.Fake{FP: fp, St: amt.Status{PowerState: ps}, States: states, StatesErr: statesErr}
-	h := newDevice(t, test.NewTempApp(t), dev, true)
+	h := newDevice(t, newTestApp(t), dev, true)
 	h.show(t)
 	return h
 }
@@ -56,7 +56,7 @@ func TestShutdownGreyedWithoutGraceful(t *testing.T) {
 func TestShutdownGreyedWhenStatesUnknown(t *testing.T) {
 	englishUI(t)
 	// Before the poller's first read only Session.Open's status is known, without power states.
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOn}, States: statesLMS}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOn}, States: statesLMS}, true)
 	if !h.d.powerItems[amt.PowerShutdown].Disabled {
 		t.Fatal("Shutdown offered before the power states were read")
 	}

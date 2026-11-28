@@ -50,7 +50,7 @@ func sameActions(a, b []amt.PowerAction) bool {
 // ISO a mounted ISO (none here; media_test.go).
 func TestPowerMenuFollowsPowerState(t *testing.T) {
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp}, true)
 	d := h.d
 	for _, states := range [][]power.PowerState{{5, 8, 2, 10, 11}, {2, 5, 8, 10, 11, 12}} {
 		graceful := slices.Contains(states, power.PowerOffSoftGraceful)
@@ -104,7 +104,7 @@ func TestPowerMenuFollowsPowerState(t *testing.T) {
 func TestPowerMenuReadsStateOnOpen(t *testing.T) {
 	englishUI(t)
 	dev := &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOffHard}}
-	h := newDevice(t, test.NewTempApp(t), dev, true)
+	h := newDevice(t, newTestApp(t), dev, true)
 	// Poller not started yet: the menu shows the last known state (off) while the read waits.
 	test.Tap(h.d.powerBtn)
 	if h.d.powerPopup == nil {
@@ -117,7 +117,7 @@ func TestPowerMenuReadsStateOnOpen(t *testing.T) {
 
 	// Another window with a running poller: opening the menu requests one read at once. (The
 	// first window's request is still pending; its poller never runs.)
-	h = newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOffHard}}, true)
+	h = newDevice(t, newTestApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOffHard}}, true)
 	h.show(t)
 	calls := h.dev.Calls()
 	test.Tap(h.d.powerBtn)
@@ -139,7 +139,7 @@ func TestPowerMenuReadsStateOnOpen(t *testing.T) {
 // only the action button runs it.
 func TestPowerConfirmDialog(t *testing.T) {
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	a.Settings().SetTheme(style.Theme{})
 	w := a.NewWindow("x")
 	w.Resize(fyne.NewSize(600, 400))
@@ -207,7 +207,7 @@ func TestPowerConfirmDialog(t *testing.T) {
 // The real confirmation path from the Power menu: the dialog opens and runs the action.
 func TestPowerMenuOpensConfirmDialog(t *testing.T) {
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOn}}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOn}}, true)
 	h.d.confirm = h.d.confirmDialog
 	h.show(t)
 	h.tapPower(t, amt.PowerReset)
@@ -290,7 +290,7 @@ func TestQualityMenuSavesPerFavorite(t *testing.T) {
 
 func TestQualityReadFromFavoriteOnOpen(t *testing.T) {
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	for _, c := range []struct {
 		fav  *favorites.Favorite
 		want kvm.Quality
@@ -419,7 +419,7 @@ func TestKVMLockedWhileOff(t *testing.T) {
 }
 
 func TestEllipsisText(t *testing.T) {
-	test.NewTempApp(t)
+	newTestApp(t)
 	l := newEllipsisText("A rather long device name", 13, "foreground", false)
 	l.shrink = true
 	full := l.natural()
@@ -440,7 +440,7 @@ func TestEllipsisText(t *testing.T) {
 // the Power button.
 func TestToolbarDotLeftOfNameAndNotOnPowerButton(t *testing.T) {
 	englishUI(t)
-	d := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOn}}, true).d
+	d := newDevice(t, newTestApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOn}}, true).d
 	d.win.Resize(fyne.NewSize(1120, 732))
 	d.apply(amt.Status{PowerState: models.PowerStateOn}, nil)
 	if d.powerBtn.Dot() != widgets.DotNone {

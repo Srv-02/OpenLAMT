@@ -32,8 +32,8 @@ type deviceHarness struct {
 	live       bool // poller started (show): opening the Power menu triggers a read
 }
 
-// show starts the poller and waits for its first read. The test driver runs fyne.Do on the
-// calling goroutine, so tests touch the window only between such signals.
+// show starts the poller and waits for its first read. The queue driver runs fyne.Do from other
+// goroutines on the test goroutine, inside the wait helpers, so tests touch the window only between waits.
 func (h *deviceHarness) show(t *testing.T) {
 	t.Helper()
 	h.d.Show()
@@ -77,7 +77,7 @@ func recv(t *testing.T, ch chan struct{}) {
 
 func TestHeaderShowsStatusAndTLSWarning(t *testing.T) {
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	dev := &session.Fake{St: amt.Status{PowerState: models.PowerStateOn, AMTVersion: "16.1.25", ControlMode: amt.ControlModeAdmin}, FP: fp}
 	d := newDevice(t, a, dev, true).d
 	if d.win.Title() != "Büro" || d.title.Text != "Büro" || d.host.Text != "device.example.com" || d.power.Text != "Powered on" ||
@@ -152,7 +152,7 @@ func TestPowerStateText(t *testing.T) {
 
 func TestPowerOnRunsWithoutConfirm(t *testing.T) {
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp}, true)
 	h.d.confirm = func(amt.PowerAction, func()) { t.Fatal("confirm called for power on") }
 	h.show(t)
 	h.tapPower(t, amt.PowerOn)
@@ -168,7 +168,7 @@ func TestPowerOnRunsWithoutConfirm(t *testing.T) {
 func TestRebootToBIOSAsksOnlyWhenOn(t *testing.T) {
 	englishUI(t)
 	for _, st := range []models.PowerState{models.PowerStateOffSoft, models.PowerStateOffHard} {
-		h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: st}}, true)
+		h := newDevice(t, newTestApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: st}}, true)
 		h.d.confirm = func(amt.PowerAction, func()) { t.Fatalf("%v: confirm for Reboot to BIOS on a device that is off", st) }
 		h.show(t)
 		h.tapPower(t, amt.BootToBIOS)
@@ -178,7 +178,7 @@ func TestRebootToBIOSAsksOnlyWhenOn(t *testing.T) {
 		}
 	}
 	for _, st := range []models.PowerState{models.PowerStateOn, models.PowerStateHibernate} { // S3: greyed (issue #142)
-		h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: st}}, true)
+		h := newDevice(t, newTestApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: st}}, true)
 		var asked []amt.PowerAction
 		h.d.confirm = func(act amt.PowerAction, _ func()) { asked = append(asked, act) }
 		h.show(t)
@@ -191,7 +191,7 @@ func TestRebootToBIOSAsksOnlyWhenOn(t *testing.T) {
 
 func TestDestructiveActionsAskFirst(t *testing.T) {
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp}, true)
 	var asked []amt.PowerAction
 	h.d.confirm = func(act amt.PowerAction, _ func()) { asked = append(asked, act) }
 	h.d.canShutdown = true // as if the device listed Off - Soft Graceful (12)
@@ -205,7 +205,7 @@ func TestDestructiveActionsAskFirst(t *testing.T) {
 
 func TestButtonsDisabledDuringActionAndStatusReread(t *testing.T) {
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, PowerGate: make(chan struct{})}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp, PowerGate: make(chan struct{})}, true)
 	h.d.confirm = func(_ amt.PowerAction, proceed func()) { proceed() }
 	h.show(t)
 	test.Tap(h.d.powerBtn)
@@ -233,7 +233,7 @@ func TestButtonsDisabledDuringActionAndStatusReread(t *testing.T) {
 
 func TestPowerErrorReported(t *testing.T) {
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, PowerErr: errors.New("boom")}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp, PowerErr: errors.New("boom")}, true)
 	h.show(t)
 	h.tapPower(t, amt.PowerOn)
 	recv(t, h.actionDone)
@@ -248,7 +248,7 @@ func TestPowerErrorReported(t *testing.T) {
 
 func TestStatusErrorShownInHeader(t *testing.T) {
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOn}}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOn}}, true)
 	h.dev.SetStatusErr(fmt.Errorf("%w: 401 Unauthorized\n<html>body</html>", errors.New("wsman.Client post received")))
 	h.show(t)
 	if h.d.power.Text != "Unknown" || !strings.Contains(h.d.message.Text, "Authentication failed") || strings.Contains(h.d.message.Text, "body") {
@@ -276,7 +276,7 @@ func TestStatusErrorShownInHeader(t *testing.T) {
 func TestMismatchDuringSessionAbortsWithWarning(t *testing.T) {
 	englishUI(t)
 	mm := &amt.FingerprintMismatchError{Host: "device.example.com", Expected: fp, Actual: strings.Repeat("cd", 32)}
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp}, true)
 	h.show(t)
 	h.dev.SetStatusErr(mm)
 	h.d.poller.Refresh()
@@ -311,7 +311,7 @@ func TestMismatchDuringSessionAbortsWithWarning(t *testing.T) {
 func TestMismatchReleasesRegistryOnce(t *testing.T) {
 	englishUI(t)
 	mm := &amt.FingerprintMismatchError{Host: "device.example.com", Expected: fp, Actual: strings.Repeat("cd", 32)}
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp}, true)
 	h.d.apply(amt.Status{}, mm)
 	recv(t, h.closed) // abort told the start window
 	take(t, h.errs)
@@ -324,7 +324,7 @@ func TestMismatchReleasesRegistryOnce(t *testing.T) {
 
 func TestStoppedActionIsSilent(t *testing.T) {
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp}, true)
 	h.d.poller.Stop() // window closed or session aborted before the action ran
 	h.d.execute(amt.PowerOn)
 	recv(t, h.actionDone)
@@ -336,7 +336,7 @@ func TestStoppedActionIsSilent(t *testing.T) {
 func TestMismatchOnPowerActionAborts(t *testing.T) {
 	englishUI(t)
 	mm := &amt.FingerprintMismatchError{Host: "device.example.com", Expected: fp, Actual: strings.Repeat("cd", 32)}
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, PowerErr: mm}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp, PowerErr: mm}, true)
 	h.show(t)
 	h.tapPower(t, amt.PowerOn)
 	recv(t, h.actionDone)
@@ -355,7 +355,7 @@ func TestMismatchOnPowerActionAborts(t *testing.T) {
 
 func TestCloseStopsPollerAndNotifies(t *testing.T) {
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp}, true)
 	h.show(t)
 	h.d.win.Close()
 	recv(t, h.closed)
@@ -387,7 +387,7 @@ func waitStopped(t *testing.T, d *DeviceWindow) {
 func TestMismatchReportedOnce(t *testing.T) {
 	englishUI(t)
 	mm := &amt.FingerprintMismatchError{Host: "device.example.com", Expected: fp, Actual: strings.Repeat("cd", 32)}
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp}, true)
 	h.d.apply(amt.Status{}, mm)
 	h.d.apply(amt.Status{}, mm)
 	if len(h.errs) != 1 {
@@ -397,7 +397,7 @@ func TestMismatchReportedOnce(t *testing.T) {
 
 func TestErrorAfterCloseDuringActionIsSilent(t *testing.T) {
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, PowerGate: make(chan struct{}), PowerErr: errors.New("boom")}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp, PowerGate: make(chan struct{}), PowerErr: errors.New("boom")}, true)
 	h.show(t)
 	h.tapPower(t, amt.PowerOn)
 	waitFor(t, h.dev.PowerStarted)
@@ -419,7 +419,7 @@ func TestIntervalValidatorRange(t *testing.T) {
 
 func TestClosingWindowClosesIdleConnections(t *testing.T) {
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, false)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp}, false)
 	before := h.dev.IdleClosed() // Open of a healthy session closes nothing
 	h.d.win.Close()
 	waitFor(t, func() bool { return h.dev.IdleClosed() == before+1 })
@@ -428,7 +428,7 @@ func TestClosingWindowClosesIdleConnections(t *testing.T) {
 func TestAbortClosesIdleConnections(t *testing.T) {
 	englishUI(t)
 	mm := &amt.FingerprintMismatchError{Host: "device.example.com", Expected: fp, Actual: strings.Repeat("cd", 32)}
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp}, true)
 	h.d.apply(amt.Status{}, mm)
 	take(t, h.errs)
 	waitFor(t, func() bool { return h.dev.IdleClosed() == 1 })
@@ -440,7 +440,7 @@ func biosHarness(t *testing.T, consent bool) (*deviceHarness, chan func(string, 
 	t.Helper()
 	englishUI(t)
 	dev := &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOffSoft}, Consent: consent, ConsentCode: "123456"}
-	h := newDevice(t, test.NewTempApp(t), dev, true)
+	h := newDevice(t, newTestApp(t), dev, true)
 	asked := make(chan func(string, bool), 4)
 	hidden := new(atomic.Bool)
 	h.d.askConsent = func(answer func(string, bool)) func() { hook(t, asked, answer); return func() { hidden.Store(true) } }

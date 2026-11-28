@@ -70,7 +70,7 @@ func newConsoleDevice(t *testing.T, solOn bool) *consoleHarness {
 		peers: make(chan *soltest.Peer, 4), conChanged: make(chan struct{}, 16), reads: make(chan struct{}, 64), gate: &sync.Mutex{}}
 	h.sol = soltest.Start(t, soltest.Options{Username: "admin", Password: "pw"})
 	dev.SOL.Addr, dev.SOL.User, dev.SOL.Password = h.sol.Addr, "admin", "pw"
-	h.d.con.onChanged = func() { h.conChanged <- struct{}{} }
+	h.d.con.onChanged = func() { hook(t, h.conChanged, struct{}{}) }
 	h.d.con.run = func(term *terminal.Terminal, c *sol.Client, out io.WriteCloser) error {
 		h.termOut = out
 		return term.RunWithConnection(out, readSignal{c, h.reads, h.gate})
@@ -104,14 +104,12 @@ func (h *consoleHarness) accept(t *testing.T) {
 
 func (h *consoleHarness) peer(t *testing.T) *soltest.Peer {
 	t.Helper()
-	select {
-	case p := <-h.peers:
-		h.accepted = append(h.accepted, p)
-		return p
-	case <-time.After(2 * time.Second):
+	p, ok := takeWithin(h.peers, 2*time.Second*raceScale)
+	if !ok {
 		t.Fatal("no SOL session")
-		return nil
 	}
+	h.accepted = append(h.accepted, p)
+	return p
 }
 
 // open switches to the Console view and waits for the session (SOL is on).
@@ -181,7 +179,7 @@ func TestConsoleOpensWhenSOLIsOn(t *testing.T) {
 	if txt := h.d.con.term.Text(); !strings.Contains(txt, "server login:") {
 		t.Fatalf("terminal text %q", txt)
 	}
-	if err := <-h.errs; !errors.Is(err, sol.ErrClosedByDevice) || !strings.Contains(describe(err), "The device closed the serial console.") {
+	if err := take(t, h.errs); !errors.Is(err, sol.ErrClosedByDevice) || !strings.Contains(describe(err), "The device closed the serial console.") {
 		t.Fatalf("the device ended the session: error %v", err)
 	}
 	if h.d.consoleLine.Text != "" || h.d.consoleLine.Visible() {
@@ -203,7 +201,7 @@ func TestConsoleOpensWhenSOLIsOn(t *testing.T) {
 	h.sync()
 	h.peer(t).Disconnect() // a lost connection is an error
 	h.waitEnded(t)
-	if err := <-h.errs; err == nil || errors.Is(err, sol.ErrClosedByDevice) || h.d.consoleLine.Visible() {
+	if err := take(t, h.errs); err == nil || errors.Is(err, sol.ErrClosedByDevice) || h.d.consoleLine.Visible() {
 		t.Fatalf("lost connection: %v, status %q", err, h.d.consoleLine.Text)
 	}
 }
@@ -246,7 +244,7 @@ func TestConsoleConsentAndOpenErrors(t *testing.T) {
 	h := newConsoleDevice(t, true)
 	h.dev.Consent, h.dev.ConsentCode = true, "123456"
 	h.d.viewSwitch.Tap(viewConsole)
-	(<-h.asked)("", false) // cancelled consent: silent, back to the KVM view
+	take(t, h.asked)("", false) // cancelled consent: silent, back to the KVM view
 	recv(t, h.conChanged)
 	if h.d.con.client != nil || h.d.con.busy || len(h.errs) != 0 || h.d.consoleActive() {
 		t.Fatalf("cancelled consent: busy %v errs %d console view %v", h.d.con.busy, len(h.errs), h.d.consoleActive())
@@ -254,7 +252,7 @@ func TestConsoleConsentAndOpenErrors(t *testing.T) {
 
 	h.accept(t)
 	h.d.viewSwitch.Tap(viewConsole)
-	(<-h.asked)("123456", true)
+	take(t, h.asked)("123456", true)
 	recv(t, h.conChanged)
 	if h.d.con.client == nil {
 		t.Fatal("not connected after consent")
@@ -263,7 +261,7 @@ func TestConsoleConsentAndOpenErrors(t *testing.T) {
 	h.sync()
 	h.peer(t).EndReply(t)
 	h.waitEnded(t)
-	if err := <-h.errs; !errors.Is(err, sol.ErrClosedByDevice) { // the device ended the session: reported
+	if err := take(t, h.errs); !errors.Is(err, sol.ErrClosedByDevice) { // the device ended the session: reported
 		t.Fatalf("end by device: %v", err)
 	}
 
@@ -271,7 +269,7 @@ func TestConsoleConsentAndOpenErrors(t *testing.T) {
 	h.dev.SOL.Err = boom
 	h.d.viewSwitch.Tap(viewConsole) // the fake fails before it asks for consent
 	recv(t, h.conChanged)
-	if err := <-h.errs; !errors.Is(err, boom) || h.d.con.busy || h.d.consoleLine.Visible() {
+	if err := take(t, h.errs); !errors.Is(err, boom) || h.d.con.busy || h.d.consoleLine.Visible() {
 		t.Fatalf("open error %v, busy %v", err, h.d.con.busy)
 	}
 	if !h.d.consoleActive() {
@@ -287,7 +285,7 @@ func TestConsoleFirstOpenFailureReturnsToKVM(t *testing.T) {
 	h.dev.SOL.Err = boom
 	h.d.viewSwitch.Tap(viewConsole)
 	recv(t, h.conChanged)
-	if err := <-h.errs; !errors.Is(err, boom) || h.d.con.busy {
+	if err := take(t, h.errs); !errors.Is(err, boom) || h.d.con.busy {
 		t.Fatalf("open error %v, busy %v", err, h.d.con.busy)
 	}
 	if h.d.consoleActive() || h.d.viewSwitch.Selected() != viewKVM || !h.d.kvmStage.Visible() {
@@ -383,7 +381,7 @@ func TestConsoleClipboardIsOneBlockBetweenKeys(t *testing.T) {
 		got = append(got, p.Expect(t, 0x28).Data()...)
 	}
 	close(stop)
-	<-stopped
+	take(t, stopped)
 	s := string(got)
 	if !strings.HasPrefix(s, "<") || !strings.Contains(s, text) {
 		t.Fatalf("clipboard split or out of order: %d keys inside", strings.Count(strings.Trim(s[1:], "Z"), "Z"))
@@ -421,7 +419,7 @@ func TestConsoleCtrlAltDelConnectFailureShowsError(t *testing.T) {
 	h.open(t)
 	test.Tap(h.d.cadBtn)
 	recv(t, h.changed)
-	if err := <-h.errs; err == nil || h.d.kvmClient != nil || h.d.con.cadPending {
+	if err := take(t, h.errs); err == nil || h.d.kvmClient != nil || h.d.con.cadPending {
 		t.Fatalf("err %v, pending %v", err, h.d.con.cadPending)
 	}
 	h.dev.KVMErr = nil
@@ -451,7 +449,7 @@ func TestCloseWindowCancelsConsoleConsent(t *testing.T) {
 	h := newConsoleDevice(t, true)
 	h.dev.Consent, h.dev.ConsentCode = true, "123456"
 	h.d.viewSwitch.Tap(viewConsole)
-	<-h.asked
+	take(t, h.asked)
 	h.d.win.Close()
 	recv(t, h.closed)
 	recv(t, h.conChanged)
@@ -465,7 +463,7 @@ func TestMismatchClosesConsole(t *testing.T) {
 	h := newConsoleDevice(t, true)
 	p := h.open(t)
 	h.d.apply(amt.Status{}, &amt.FingerprintMismatchError{Host: "device.example.com", Expected: fp, Actual: strings.Repeat("cd", 32)})
-	<-h.errs
+	take(t, h.errs)
 	p.Expect(t, 0x22)
 	p.EndReply(t)
 	h.waitEnded(t)
@@ -489,7 +487,7 @@ func TestConsolePanicKeepsTheAppRunning(t *testing.T) {
 	p.Expect(t, 0x22) // the guard closes the session
 	p.EndReply(t)
 	h.waitEnded(t)
-	if err := <-h.errs; err == nil || !strings.Contains(describe(err), "parser") || h.d.consoleLine.Visible() {
+	if err := take(t, h.errs); err == nil || !strings.Contains(describe(err), "parser") || h.d.consoleLine.Visible() {
 		t.Fatalf("panic reported as %v, status %q", err, h.d.consoleLine.Text)
 	}
 	// The window keeps working: a new session opens.
@@ -607,7 +605,7 @@ func TestConsoleFeaturesReadError(t *testing.T) {
 	h := newConsoleDevice(t, true)
 	h.dev.Cfg.FeaturesErr = amt.ErrAccessDenied
 	h.d.viewSwitch.Tap(viewConsole)
-	if err := <-h.errs; !errors.Is(err, amt.ErrAccessDenied) || h.dev.SOL.Calls() != 0 || h.d.con.busy {
+	if err := take(t, h.errs); !errors.Is(err, amt.ErrAccessDenied) || h.dev.SOL.Calls() != 0 || h.d.con.busy {
 		t.Fatalf("err %v, OpenSOL calls %d, busy %v", err, h.dev.SOL.Calls(), h.d.con.busy)
 	}
 }

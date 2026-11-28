@@ -130,7 +130,7 @@ func TestUIBuildShots(t *testing.T) {
 	h.shot("44-dialog-mount-folder.png", h.d.win)
 	test.Tap(hintCheck(t, h.d.win)) // "Don’t show again": 45 has a hidden message then
 	test.Tap(panelButtons(h.d.win.Canvas().Overlays().Top())[1])
-	<-progressed // the build waits in the hook: the window is ours
+	take(t, progressed) // the build waits in the hook: the window is ours
 	md.done, md.total = 640_000_000, 1_030_000_000
 	md.refreshProgress()
 	h.shot("21-media-menu-preparing.png", h.d.win)
@@ -148,7 +148,7 @@ func TestUIBuildShots(t *testing.T) {
 	test.Tap(h.d.mediaBtn)
 	h.tapMediaItem(md.items.iso)
 	h.mediaEvent("opened")
-	<-h.iderPeers
+	take(t, h.iderPeers)
 	h.tapMediaItem(md.items.boot)
 	h.mediaEvent("boot")
 	test.Tap(h.d.mediaBtn)
@@ -183,7 +183,7 @@ func TestUIBuildShots(t *testing.T) {
 	if h.d.con.client == nil {
 		t.Fatalf("console not connected: %d errors", len(h.errs))
 	}
-	p := <-h.solPeers
+	p := take(t, h.solPeers)
 	h.solPeer = p
 	p.Data(t, []byte(strings.ReplaceAll(uiShotConsoleText, "\n", "\r\n")))
 	waitFor(t, func() bool { return strings.Contains(h.d.con.term.Text(), "load average") })
@@ -203,7 +203,7 @@ func TestUIBuildShots(t *testing.T) {
 	h.d.win.Canvas().OnTypedKey()(&fyne.KeyEvent{Name: fyne.KeyEscape})
 
 	if len(h.errs) > 0 {
-		t.Fatalf("errors: %v", <-h.errs)
+		t.Fatalf("errors: %v", take(t, h.errs))
 	}
 }
 
@@ -277,14 +277,14 @@ func newUIShots(t *testing.T, dir string) *uiShots {
 	}
 	d := NewDeviceWindow(h.a, sess, "Lab Server", st, NewSettings(h.a.Preferences()), nil)
 	h.d = d
-	d.onError = func(err error) { h.errs <- err }
-	d.onKVMChanged = func() { h.kvmChanged <- struct{}{} }
-	d.view.onFrame = func() { h.frames <- struct{}{} }
+	d.onError = func(err error) { hook(h.t, h.errs, err) }
+	d.onKVMChanged = func() { hook(h.t, h.kvmChanged, struct{}{}) }
+	d.view.onFrame = func() { signal(h.frames) }
 	d.wake = nil
-	d.media.onEvent = func(e string) { h.media <- e }
+	d.media.onEvent = func(e string) { hook(h.t, h.media, e) }
 	d.media.ticker = func(func()) func() { return func() {} } // the shot sets its own statistics
 	d.media.now = func() time.Time { return h.readAt }
-	d.con.onChanged = func() { h.conChanged <- struct{}{} }
+	d.con.onChanged = func() { hook(h.t, h.conChanged, struct{}{}) }
 	d.onManager = func(m *manager) {
 		m.tickEvery = 0
 		m.later = func(f func()) { h.loaded <- f }
@@ -417,12 +417,11 @@ func (h *uiShots) manageDialogs(w *manageWindow) {
 // settle applies the read results of device management until none arrives for a moment.
 func (h *uiShots) settle() {
 	for {
-		select {
-		case f := <-h.loaded:
-			f()
-		case <-time.After(300 * time.Millisecond):
+		f, ok := takeWithin(h.loaded, 300*time.Millisecond)
+		if !ok {
 			return
 		}
+		f()
 	}
 }
 
@@ -450,16 +449,19 @@ func (h *uiShots) tapMediaItem(it *fyne.MenuItem) {
 // mediaEvent waits for the media event want (media.go onEvent).
 func (h *uiShots) mediaEvent(want string) {
 	h.t.Helper()
-	timeout := time.After(5 * time.Second)
-	for {
-		select {
-		case e := <-h.media:
-			if e == want {
-				return
+	if !uiWait(5*time.Second*raceScale, func() bool {
+		for {
+			select {
+			case e := <-h.media:
+				if e == want {
+					return true
+				}
+			default:
+				return false
 			}
-		case <-timeout:
-			h.t.Fatalf("no media event %q (%d errors)", want, len(h.errs))
 		}
+	}) {
+		h.t.Fatalf("no media event %q (%d errors)", want, len(h.errs))
 	}
 }
 

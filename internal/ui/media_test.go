@@ -176,8 +176,8 @@ func (h *mediaHarness) mountISO(t *testing.T, path string) *idertest.Peer {
 	return take(t, h.peers)
 }
 
-// releaseBoot lets the session call of tapBoot go. The send is unbuffered, so it runs the queue
-// while it waits for the goroutine that holds the call.
+// releaseBoot lets the session call of tapBoot go. The send is unbuffered: a bounded wait with a
+// clear message replaces a send that would block the test without a timeout.
 func (h *mediaHarness) releaseBoot(t *testing.T) {
 	t.Helper()
 	if !uiWait(5*time.Second*raceScale, func() bool {
@@ -425,14 +425,14 @@ func TestMediaOpenErrorClosesImage(t *testing.T) {
 	dev.IDERErr = nil
 	dev.Consent, dev.ConsentCode = true, "123456"
 	h.tapItem(t, itemFolder)
-	(<-h.asked)("", false)
+	take(t, h.asked)("", false)
 	h.wait(t, "opened")
 	if h.m.phase != mediaIdle || len(h.errs) != 0 || len(cachedISOs(t)) != 0 {
 		t.Fatalf("cancelled consent: phase %d errors %d images %v", h.m.phase, len(h.errs), cachedISOs(t))
 	}
 	h.serve(t)
 	h.tapItem(t, itemFolder)
-	(<-h.asked)("123456", true)
+	take(t, h.asked)("123456", true)
 	h.wait(t, "opened")
 	take(t, h.peers)
 	if h.m.phase != mediaMounted {
@@ -517,7 +517,7 @@ func TestMediaBootItem(t *testing.T) {
 	if !h.m.items.boot.Checked || !h.m.items.boot.Disabled {
 		t.Fatalf("while setting: checked %v disabled %v", h.m.items.boot.Checked, h.m.items.boot.Disabled)
 	}
-	h.bootGo <- struct{}{}
+	h.releaseBoot(t)
 	h.wait(t, "boot")
 	if n, c := dev.ISOCalls(); n != 1 || c != 0 || !h.m.items.boot.Checked || h.m.items.boot.Disabled || !h.m.bootNext {
 		t.Fatalf("on: calls %d %d checked %v", n, c, h.m.items.boot.Checked)

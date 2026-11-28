@@ -25,7 +25,7 @@ func restoreColorBlind(t *testing.T) {
 }
 
 func TestSettingsColorBlindDefaultAndStore(t *testing.T) {
-	s := NewSettings(test.NewTempApp(t).Preferences())
+	s := NewSettings(newTestApp(t).Preferences())
 	if s.ColorBlind() {
 		t.Fatal("color blind mode on by default")
 	}
@@ -212,7 +212,7 @@ func TestColorBlindModeSwitchesOpenWindows(t *testing.T) {
 func TestFollowThemeReadsColorBlind(t *testing.T) {
 	restoreDarkVariant(t)
 	restoreColorBlind(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	NewSettings(a.Preferences()).SetColorBlind(true)
 	FollowTheme(a)
 	if !style.ColorBlind() {

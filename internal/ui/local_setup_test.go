@@ -37,7 +37,7 @@ func newSetupStart(t *testing.T, r localme.Result, f *fakeAction) *StartWindow {
 	t.Helper()
 	s := newCheckStart(t, newCheckApp(t), &fakeCheck{r: r})
 	s.localAction = f.run
-	test.Tap(s.checkBtn)
+	tapDrain(s.checkBtn)
 	return s
 }
 
@@ -121,12 +121,12 @@ func TestLocalTurnOn(t *testing.T) {
 	if !hasText(top, "Beta") || !hasText(top, "Uses a preview of Intel’s rpc-go library.") {
 		t.Error("no Beta marker in the dialog")
 	}
-	test.Tap(d.action)
+	tapDrain(d.action)
 	if len(f.actions) != 0 {
 		t.Fatal("ran before the tick")
 	}
-	test.Tap(d.check)
-	test.Tap(d.action)
+	tapDrain(d.check)
+	tapDrain(d.action)
 	if !slices.Equal(f.actions, []localme.Action{localme.ActionTurnOn}) || f.passwords[0] != "" {
 		t.Fatalf("actions %v", f.actions)
 	}
@@ -161,7 +161,7 @@ func TestLocalActivate(t *testing.T) {
 		t.Fatalf("%d password fields", len(fields))
 	}
 	pw, repeat := fields[0], fields[1]
-	test.Tap(d.check)
+	tapDrain(d.check)
 	for _, c := range []struct{ a, b string }{
 		{"weak", "weak"}, {"Secr3t!pw", "Secr3t!px"}, {"Secr3t:pw", "Secr3t:pw"}, {"", ""},
 	} {
@@ -176,7 +176,7 @@ func TestLocalActivate(t *testing.T) {
 	if d.action.Disabled() || d.action.Text != "Activate" {
 		t.Fatal("a valid password is not accepted")
 	}
-	test.Tap(d.action)
+	tapDrain(d.action)
 	if !slices.Equal(f.actions, []localme.Action{localme.ActionActivateCCM}) || f.passwords[0] != "Secr3t!pw" {
 		t.Fatalf("actions %v", f.actions)
 	}
@@ -205,8 +205,8 @@ func TestLocalDeactivate(t *testing.T) {
 	if d.action.Text != "Deactivate" || !d.action.Disabled() || d.check.Text != fakeRisk || !hasText(top, "Beta") {
 		t.Fatalf("button %q, box %q", d.action.Text, d.check.Text)
 	}
-	test.Tap(d.check)
-	test.Tap(d.action)
+	tapDrain(d.check)
+	tapDrain(d.action)
 	if !slices.Equal(f.actions, []localme.Action{localme.ActionDeactivate}) || s.localRow.Host() != "AMT 16.1 · not activated" {
 		t.Fatalf("actions %v, subline %q", f.actions, s.localRow.Host())
 	}
@@ -219,8 +219,8 @@ func TestLocalActionRefused(t *testing.T) {
 	var shown []error
 	s.onError = func(err error) { shown = append(shown, err) }
 	test.Tap(s.setupBtn)
-	test.Tap(s.localDialog.check)
-	test.Tap(s.localDialog.action)
+	tapDrain(s.localDialog.check)
+	tapDrain(s.localDialog.action)
 	if len(shown) != 1 || describe(shown[0]) != "Intel AMT refused the change: unprovision status 1." {
 		t.Fatalf("errors %v", shown)
 	}
@@ -231,8 +231,8 @@ func TestLocalActionRefused(t *testing.T) {
 	shown = nil
 	f.res = localme.ActionResult{Refused: "AMTConnectionFailed", State: localme.Result{Reason: localme.ReasonNoAMT}}
 	test.Tap(s.setupBtn)
-	test.Tap(s.localDialog.check)
-	test.Tap(s.localDialog.action)
+	tapDrain(s.localDialog.check)
+	tapDrain(s.localDialog.action)
 	if len(shown) != 0 || s.localRow.Host() != "No Intel AMT found" {
 		t.Fatalf("errors %v, subline %q", shown, s.localRow.Host())
 	}
@@ -249,8 +249,8 @@ func TestLocalActivateForeignLMS(t *testing.T) {
 	fields := passwordFields(s)
 	fields[0].SetText("Secr3t!pw")
 	fields[1].SetText("Secr3t!pw")
-	test.Tap(s.localDialog.check)
-	test.Tap(s.localDialog.action)
+	tapDrain(s.localDialog.check)
+	tapDrain(s.localDialog.action)
 	if len(shown) != 1 || describe(shown[0]) != "Another program uses the Intel AMT port 16992 on this computer. Nothing was changed." {
 		t.Fatalf("errors %v", shown)
 	}
@@ -291,8 +291,8 @@ func TestLocalActionDeclined(t *testing.T) {
 	var shown []error
 	s.onError = func(err error) { shown = append(shown, err) }
 	test.Tap(s.setupBtn)
-	test.Tap(s.localDialog.check)
-	test.Tap(s.localDialog.action)
+	tapDrain(s.localDialog.check)
+	tapDrain(s.localDialog.action)
 	texts, _, _ := dialogTexts(s.win)
 	if !strings.Contains(strings.Join(texts, "|"), "Administrator rights were not granted. Nothing was changed.") || len(shown) != 0 {
 		t.Fatalf("dialog %q, errors %v", texts, shown)
@@ -302,8 +302,8 @@ func TestLocalActionDeclined(t *testing.T) {
 	}
 	f.err = errors.New("helper crashed")
 	test.Tap(s.setupBtn)
-	test.Tap(s.localDialog.check)
-	test.Tap(s.localDialog.action)
+	tapDrain(s.localDialog.check)
+	tapDrain(s.localDialog.action)
 	if len(shown) != 1 || s.localRow.Host() != "AMT 16.1 · turned off" {
 		t.Fatalf("errors %v", shown)
 	}
@@ -317,18 +317,21 @@ func TestLocalSetupWaitsForTheHelper(t *testing.T) {
 	var pending func()
 	s.localRun = func(fn func()) { pending = fn }
 	test.Tap(s.setupBtn)
-	test.Tap(s.localDialog.check)
-	test.Tap(s.localDialog.action)
+	tapDrain(s.localDialog.check)
+	tapDrain(s.localDialog.action)
 	if !s.checkBtn.Disabled() || s.setupBtn == nil || !s.setupBtn.Disabled() {
 		t.Fatal("buttons enabled while the helper runs")
 	}
 	s.runLocalAction(localme.ActionTurnOn, nil)
+	uiDrain()
 	pw := []byte("Secr3t!pw")
 	s.runLocalAction(localme.ActionActivateCCM, pw)
+	uiDrain()
 	if pending == nil || len(f.actions) != 0 || string(pw) != "\x00\x00\x00\x00\x00\x00\x00\x00\x00" {
 		t.Fatalf("actions %v, password %q", f.actions, pw)
 	}
 	pending()
+	uiDrain()
 	if len(f.actions) != 1 || s.checkBtn.Disabled() || s.setupBtn.Disabled() {
 		t.Fatalf("actions %v", f.actions)
 	}

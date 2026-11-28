@@ -97,6 +97,7 @@ func newOneClick(t *testing.T, goos string, before ...func(o *oneClick)) *oneCli
 	o.q.h.s.enableUpdate(-1)
 	o.q.h.s.updates.async = func(f func()) { f() }
 	o.q.h.s.runUpdateCheck(o.q.h.s.updates)
+	uiDrain() // the inline async posts its result with fyne.Do (#203)
 	if !strings.Contains(overlayTexts(o.q.h.s.win), "OpenLAMT 0.2.0 is available") {
 		t.Fatal("no update dialog")
 	}
@@ -126,6 +127,7 @@ func (o *oneClick) win() fyne.Window { return o.q.h.s.win }
 func (o *oneClick) update(t *testing.T) {
 	t.Helper()
 	test.Tap(overlayButton(t, o.win(), "Update"))
+	uiDrain() // the inline async posts its result with fyne.Do (#203)
 	o.q.pass()
 }
 
@@ -235,6 +237,7 @@ func TestUpdateShowsProgressWhileDownloading(t *testing.T) {
 	// The download reports into the same bar; the last report fills it.
 	o.openErr = errors.New("exit status 4")
 	pending()
+	uiDrain()
 	if bar.Value() != 1 {
 		t.Errorf("bar at %v after the download", bar.Value())
 	}
@@ -247,6 +250,7 @@ func TestUpdateLaterDuringDownloadCancels(t *testing.T) {
 	test.Tap(overlayButton(t, o.win(), "Update"))
 	test.Tap(overlayButton(t, o.win(), "Later"))
 	pending()
+	uiDrain()
 	o.q.pass()
 	if o.win().Canvas().Overlays().Top() != nil || len(o.q.h.errs) != 0 || len(o.events) != 0 || o.q.quits != 0 {
 		t.Fatalf("a cancelled update stays quiet: events %s", o.events2())
@@ -441,6 +445,7 @@ func TestUpdateDownloadFailureShowsUpdateFailed(t *testing.T) {
 			// Try Again starts over and works once the package is right.
 			c.undo(o)
 			test.Tap(overlayButton(t, o.win(), "Try Again"))
+			uiDrain()
 			o.q.pass()
 			if got := o.events2(); got != "open OpenLAMT-v0.2.0-linux-x64.deb, quit" {
 				t.Fatalf("Try Again: events %s", got)
@@ -460,6 +465,7 @@ func TestUpdateAppImageKeepsDownloadAndShowInFolder(t *testing.T) {
 		t.Fatalf("intro %q", all)
 	}
 	test.Tap(overlayButton(t, h.s.win, "Download"))
+	uiDrain()
 	if b, err := os.ReadFile(filepath.Join(dir, "OpenLAMT-v0.2.0-linux-x64.AppImage")); err != nil || string(b) != "appimage" {
 		t.Fatalf("saved file: %q %v", b, err)
 	}

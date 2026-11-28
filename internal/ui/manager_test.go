@@ -166,7 +166,7 @@ func TestDuplicateCreatesANewFavoriteOnly(t *testing.T) {
 	}
 	// Same host and user: the original is not replaced.
 	test.Tap(s.editSaveBtn)
-	if err := <-h.errs; !errors.Is(err, favorites.ErrExists) {
+	if err := take(t, h.errs); !errors.Is(err, favorites.ErrExists) {
 		t.Fatalf("err = %v", err)
 	}
 	h.waitReload(t)
@@ -333,19 +333,18 @@ func TestProberFollowsTheFavoritesOfTheWindow(t *testing.T) {
 	// A fresh prober wired like NewStartWindow's, reporting into a channel (the window applies
 	// results on the Fyne thread; the test applies them itself).
 	got := make(chan string, 8)
-	s.prober = newStatusProber(h.keys, s.conn.connect, func() time.Duration { return time.Hour }, func(key string, r probeResult) { got <- key })
+	s.prober = newStatusProber(h.keys, s.conn.connect, func() time.Duration { return time.Hour }, func(key string, r probeResult) { hook(t, got, key) })
 	t.Cleanup(func() { s.prober.Stop(); <-s.prober.Done() })
 	s.prober.Start()
 	h.keys.Set("device.example.com", "admin", "secret-1")
 	h.keys.SetFingerprint("device.example.com", "admin", fp)
 	addFavorites(t, h, favorites.Favorite{Host: "device.example.com", Username: "admin", UseTLS: true})
-	select {
-	case k := <-got:
-		if k != deviceKey("device.example.com", "admin") {
-			t.Fatalf("key %q", k)
-		}
-	case <-time.After(2 * time.Second):
+	k, ok := takeWithin(got, 2*time.Second*raceScale)
+	if !ok {
 		t.Fatal("reload did not start a probe")
+	}
+	if k != deviceKey("device.example.com", "admin") {
+		t.Fatalf("key %q", k)
 	}
 }
 

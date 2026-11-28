@@ -50,13 +50,11 @@ func newProbeHarness(t *testing.T, n int, interval time.Duration, connect func(*
 
 func (h *probeHarness) next(t *testing.T) map[string]probeResult {
 	t.Helper()
-	select {
-	case r := <-h.results:
-		return r
-	case <-time.After(3 * time.Second):
+	r, ok := takeWithin(h.results, 3*time.Second*raceScale)
+	if !ok {
 		t.Fatal("no probe round")
 	}
-	return nil
+	return r
 }
 
 func TestProberReadsOnlyPinnedFavoritesWithPassword(t *testing.T) {
@@ -249,18 +247,14 @@ func TestProberStopsAndReportsNothingAfterStop(t *testing.T) {
 	h.keys.SetFingerprint(f.Host, f.Username, fp)
 	h.p.SetFavorites([]favorites.Favorite{f})
 	h.p.Start()
-	time.Sleep(20 * time.Millisecond) // the probe waits at the gate
+	uiSleep(20 * time.Millisecond) // the probe waits at the gate
 	h.p.Stop()
-	select {
-	case <-h.p.Done():
-	case <-time.After(2 * time.Second):
+	if _, ok := takeWithin(h.p.Done(), 2*time.Second*raceScale); !ok {
 		t.Fatal("prober did not stop")
 	}
 	close(gate)
-	select {
-	case r := <-h.results:
+	if r, ok := takeWithin(h.results, 50*time.Millisecond); ok {
 		t.Fatalf("result after stop: %+v", r)
-	case <-time.After(50 * time.Millisecond):
 	}
 	h.p.Start() // no effect after Stop
 }
@@ -340,15 +334,14 @@ func TestProberReportsUnreadableAtOnce(t *testing.T) {
 	h.p.Start()
 	want := map[string]bool{deviceKey("plain.example.com", "admin"): true, deviceKey("nopw.example.com", "admin"): true}
 	for len(want) > 0 {
-		select {
-		case k := <-reported:
-			if !want[k] {
-				t.Fatalf("%s reported before the unreadable favorites", k)
-			}
-			delete(want, k)
-		case <-time.After(3 * time.Second):
+		k, ok := takeWithin(reported, 3*time.Second*raceScale)
+		if !ok {
 			t.Fatalf("unreadable favorites not reported while the probe slots are busy: %v", want)
 		}
+		if !want[k] {
+			t.Fatalf("%s reported before the unreadable favorites", k)
+		}
+		delete(want, k)
 	}
 	close(gate)
 }
@@ -404,13 +397,11 @@ func TestProberAsksLockedKeychainOnce(t *testing.T) {
 		favs = append(favs, favorites.Favorite{Host: h, Username: "admin", UseTLS: true})
 	}
 	next := func() map[string]probeResult {
-		select {
-		case r := <-results:
-			return r
-		case <-time.After(3 * time.Second):
+		r, ok := takeWithin(results, 3*time.Second*raceScale)
+		if !ok {
 			t.Fatal("no probe round")
 		}
-		return nil
+		return r
 	}
 	p.SetFavorites(favs)
 	p.Start()

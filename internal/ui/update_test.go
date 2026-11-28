@@ -104,6 +104,7 @@ func updateHarness(t *testing.T, tag string) (*startHarness, *fakeGitHub) {
 func runCheck(h *startHarness) {
 	if h.s.updates != nil {
 		h.s.runUpdateCheck(h.s.updates)
+		uiDrain() // the inline async posts its result with fyne.Do (#203)
 	}
 }
 

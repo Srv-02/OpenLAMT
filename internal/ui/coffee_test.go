@@ -26,7 +26,7 @@ func startDue(s coffeeSchedule) bool {
 }
 
 func TestCoffeeScheduleFirstAtThirdStartThen14ThenEvery90Days(t *testing.T) {
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	clk := &fakeClock{t: time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)}
 	s := newCoffeeSchedule(a.Preferences(), clk.now)
 
@@ -69,7 +69,7 @@ func TestCoffeeScheduleFirstAtThirdStartThen14ThenEvery90Days(t *testing.T) {
 }
 
 func TestCoffeeScheduleSkippedShowStaysDue(t *testing.T) {
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	clk := &fakeClock{t: time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)}
 	s := newCoffeeSchedule(a.Preferences(), clk.now)
 	startDue(s)

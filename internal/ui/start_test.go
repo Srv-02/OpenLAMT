@@ -37,7 +37,7 @@ type startHarness struct {
 func newStart(t *testing.T) *startHarness {
 	t.Helper()
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	h := &startHarness{keys: keychain.NewMemory(), dev: &session.Fake{FP: fp},
 		opened: make(chan amt.Config, 8), errs: make(chan error, 8), reloaded: make(chan struct{}, 16), ended: make(chan struct{}, 8)}
 	mgr := favorites.NewManager(favorites.NewStore(filepath.Join(t.TempDir(), "favorites.json")), h.keys)
@@ -51,22 +51,20 @@ func newStart(t *testing.T) *startHarness {
 		}
 	})
 	t.Cleanup(func() { h.s.closeAll(); h.s.win.Close() })
-	h.s.onError = func(err error) { h.errs <- err }
-	h.s.openDevice = func(sess *session.Session, _ amt.Status, _ string) { h.opened <- sess.Config() }
-	h.s.onReloaded = func() { h.reloaded <- struct{}{} }
+	h.s.onError = func(err error) { hook(t, h.errs, err) }
+	h.s.openDevice = func(sess *session.Session, _ amt.Status, _ string) { hook(t, h.opened, sess.Config()) }
+	h.s.onReloaded = func() { hook(t, h.reloaded, struct{}{}) }
 	h.s.conn.askTrust = func(_, _ string, _ bool, answer func(bool)) { answer(true) }
 	end := h.s.conn.onDone
-	h.s.conn.onDone = func(host, user string) { end(host, user); h.ended <- struct{}{} }
+	h.s.conn.onDone = func(host, user string) { end(host, user); hook(t, h.ended, struct{}{}) }
 	return h
 }
 
 // waitEnded blocks until the attempt finished; reads of window state after it are ordered
-// behind the Fyne-thread work (the test driver runs fyne.Do on the calling goroutine).
+// behind the Fyne-thread work (the wait runs the queued fyne.Do callbacks on the test goroutine).
 func (h *startHarness) waitEnded(t *testing.T) {
 	t.Helper()
-	select {
-	case <-h.ended:
-	case <-time.After(2 * time.Second):
+	if _, ok := takeWithin(h.ended, 2*time.Second*raceScale); !ok {
 		t.Fatal("attempt did not end")
 	}
 }
@@ -80,22 +78,29 @@ func (h *startHarness) reload(t *testing.T) {
 
 func (h *startHarness) waitCfg(t *testing.T) amt.Config {
 	t.Helper()
-	select {
-	case cfg := <-h.opened:
-		return cfg
-	case err := <-h.errs:
-		t.Fatalf("error: %v", err)
-	case <-time.After(2 * time.Second):
+	var cfg amt.Config
+	var err error
+	if !uiWait(2*time.Second*raceScale, func() bool {
+		select {
+		case cfg = <-h.opened:
+			return true
+		case err = <-h.errs:
+			return true
+		default:
+			return false
+		}
+	}) {
 		t.Fatal("no session")
 	}
-	return amt.Config{}
+	if err != nil {
+		t.Fatalf("error: %v", err)
+	}
+	return cfg
 }
 
 func (h *startHarness) waitReload(t *testing.T) {
 	t.Helper()
-	select {
-	case <-h.reloaded:
-	case <-time.After(2 * time.Second):
+	if _, ok := takeWithin(h.reloaded, 2*time.Second*raceScale); !ok {
 		t.Fatal("list not reloaded")
 	}
 }
@@ -189,13 +194,13 @@ func TestSaveRejectsInvalidInputAndReportsFailure(t *testing.T) {
 	h := newStart(t)
 	s := h.s
 	test.Tap(s.saveBtn)
-	if err := <-h.errs; !strings.Contains(err.Error(), "Host is required") {
+	if err := take(t, h.errs); !strings.Contains(err.Error(), "Host is required") {
 		t.Fatalf("err = %v", err)
 	}
 	s.host.SetText("device.example.com")
 	s.user.SetText(" ")
 	test.Tap(s.saveBtn)
-	if err := <-h.errs; !strings.Contains(err.Error(), "Username is required") {
+	if err := take(t, h.errs); !strings.Contains(err.Error(), "Username is required") {
 		t.Fatalf("err = %v", err)
 	}
 	s.user.SetText("admin")
@@ -203,7 +208,7 @@ func TestSaveRejectsInvalidInputAndReportsFailure(t *testing.T) {
 	h.keys.Err = errors.New("no secret service")
 	test.Tap(s.saveBtn)
 	var ke *favorites.KeychainError
-	if err := <-h.errs; !errors.As(err, &ke) {
+	if err := take(t, h.errs); !errors.As(err, &ke) {
 		t.Fatalf("err = %v", err)
 	}
 	h.waitReload(t)
@@ -230,12 +235,24 @@ func TestCancelButtonEndsConnecting(t *testing.T) {
 	if s.cancelBtn.Visible() || s.connectBtn.Disabled() || len(s.busy) != 0 || s.status.Text != "" {
 		t.Fatalf("still busy: %q", s.status.Text)
 	}
-	select {
-	case <-h.opened:
+	var err error
+	var opened bool
+	uiWait(100*time.Millisecond, func() bool {
+		select {
+		case <-h.opened:
+			opened = true
+			return true
+		case err = <-h.errs:
+			return true
+		default:
+			return false
+		}
+	})
+	if opened {
 		t.Fatal("session opened after cancel")
-	case err := <-h.errs:
+	}
+	if err != nil {
 		t.Fatalf("error after cancel: %v", err)
-	case <-time.After(100 * time.Millisecond):
 	}
 }
 
@@ -268,24 +285,22 @@ func TestConnectRejectsInvalidInput(t *testing.T) {
 	h := newStart(t)
 	s := h.s
 	test.Tap(s.connectBtn)
-	if err := <-h.errs; !strings.Contains(err.Error(), "Host is required") {
+	if err := take(t, h.errs); !strings.Contains(err.Error(), "Host is required") {
 		t.Fatalf("err = %v", err)
 	}
 	s.host.SetText("device.example.com:16993")
 	test.Tap(s.connectBtn)
-	if err := <-h.errs; !strings.Contains(err.Error(), "must not contain a port") {
+	if err := take(t, h.errs); !strings.Contains(err.Error(), "must not contain a port") {
 		t.Fatalf("err = %v", err)
 	}
 	s.host.SetText("device.example.com")
 	s.user.SetText(" ")
 	test.Tap(s.connectBtn)
-	if err := <-h.errs; !strings.Contains(err.Error(), "Username is required") {
+	if err := take(t, h.errs); !strings.Contains(err.Error(), "Username is required") {
 		t.Fatalf("err = %v", err)
 	}
-	select {
-	case <-h.opened:
+	if _, ok := takeWithin(h.opened, 50*time.Millisecond); ok {
 		t.Fatal("session opened")
-	case <-time.After(50 * time.Millisecond):
 	}
 	if len(h.dev.Configs()) != 0 || len(s.busy) != 0 || s.connectBtn.Disabled() {
 		t.Fatal("invalid input left the form busy or reached the connection")
@@ -409,7 +424,7 @@ func TestListShowsFavoritesAndDoubleTapConnects(t *testing.T) {
 
 func TestStartSelectsFirstFavorite(t *testing.T) {
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	keys := keychain.NewMemory()
 	mgr := favorites.NewManager(favorites.NewStore(filepath.Join(t.TempDir(), "favorites.json")), keys)
 	mgr.Upsert(favorites.Favorite{Name: "Büro", Host: "device.example.com", Username: "admin", UseTLS: true})
@@ -475,13 +490,13 @@ func TestRenameEditDelete(t *testing.T) {
 	editFavorite(t, h, "new.example.com", "admin")
 	s.host.SetText("")
 	test.Tap(s.editSaveBtn)
-	if err := <-h.errs; !strings.Contains(err.Error(), "Host is required") {
+	if err := take(t, h.errs); !strings.Contains(err.Error(), "Host is required") {
 		t.Fatalf("err = %v", err)
 	}
 	s.host.SetText("new.example.com")
 	s.user.SetText(" ")
 	s.password.OnSubmitted("") // Enter in the password field saves in edit mode
-	if err := <-h.errs; !strings.Contains(err.Error(), "Username is required") {
+	if err := take(t, h.errs); !strings.Contains(err.Error(), "Username is required") {
 		t.Fatalf("err = %v", err)
 	}
 	if s.items[0].Host != "new.example.com" || len(h.reloaded) != 0 || s.mode != modeEdit {
@@ -506,7 +521,7 @@ func TestEditErrorIsReportedAndListReloaded(t *testing.T) {
 	editFavorite(t, h, "other.example.com", "admin")
 	s.host.SetText("device.example.com")
 	test.Tap(s.editSaveBtn)
-	if err := <-h.errs; !errors.Is(err, favorites.ErrExists) {
+	if err := take(t, h.errs); !errors.Is(err, favorites.ErrExists) {
 		t.Fatalf("err = %v", err)
 	}
 	h.waitReload(t)
@@ -524,15 +539,13 @@ func TestEditKeepsQualityChosenInDeviceWindow(t *testing.T) {
 	addFavorites(t, h, favorites.Favorite{Name: "Büro", Host: "device.example.com", Username: "admin", UseTLS: true})
 	d := openFakeDevice(t, h, "device.example.com", &session.Fake{FP: fp})
 	saved := make(chan struct{}, 4)
-	d.onQualitySaved = func() { saved <- struct{}{} }
+	d.onQualitySaved = func() { hook(t, saved, struct{}{}) }
 	setQuality := func(q kvm.Quality) {
 		t.Helper()
 		d.setQuality(q)
 		recv(t, saved)
-		select { // the start window reloads after the save (before the fix it did not)
-		case <-h.reloaded:
-		case <-time.After(500 * time.Millisecond):
-		}
+		// the start window reloads after the save (before the fix it did not)
+		takeWithin(h.reloaded, 500*time.Millisecond)
 	}
 
 	test.Tap(s.rows[deviceKey("device.example.com", "admin")])
@@ -598,6 +611,7 @@ func TestOpenDeviceWindowsAreRegisteredAndShareTheInterval(t *testing.T) {
 	if err := s.settings.SetPollInterval(30 * time.Second); err != nil {
 		t.Fatal(err)
 	}
+	uiDrain() // the settings notify the windows with fyne.Do (#203)
 	if d1.poller.Interval() != 30*time.Second || d2.poller.Interval() != 30*time.Second || s.settings.PollInterval() != 30*time.Second {
 		t.Fatalf("%v %v", d1.poller.Interval(), d2.poller.Interval())
 	}
@@ -621,10 +635,10 @@ func TestAbortedWindowLeavesRegistry(t *testing.T) {
 	s := h.s
 	dev := &session.Fake{FP: fp}
 	d := openFakeDevice(t, h, "device.example.com", dev)
-	d.onError = func(err error) { h.errs <- err }
+	d.onError = func(err error) { hook(t, h.errs, err) }
 	mm := &amt.FingerprintMismatchError{Host: "device.example.com", Expected: fp, Actual: strings.Repeat("cd", 32)}
 	d.apply(amt.Status{}, mm)
-	<-h.errs
+	take(t, h.errs)
 	if _, still := s.open[deviceKey("device.example.com", "admin")]; still {
 		t.Fatal("aborted window still registered")
 	}
@@ -693,14 +707,12 @@ func TestQuitClosesDeviceWindows(t *testing.T) {
 
 func TestClosingTheWindowStopsTheProbe(t *testing.T) {
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	keys := keychain.NewMemory()
 	mgr := favorites.NewManager(favorites.NewStore(filepath.Join(t.TempDir(), "favorites.json")), keys)
 	s := NewStartWindow(a, mgr, keys, session.ConnectFake(&session.Fake{FP: fp}))
 	s.win.Close()
-	select {
-	case <-s.prober.Done():
-	case <-time.After(2 * time.Second):
+	if _, ok := takeWithin(s.prober.Done(), 2*time.Second*raceScale); !ok {
 		t.Fatal("background probe still running after the window closed")
 	}
 }
@@ -718,7 +730,7 @@ func TestOpenDeviceWindowReplacesBackgroundProbe(t *testing.T) {
 	got := make(chan report, 8)
 	// A fresh prober wired to the start window's connect function; round runs synchronously,
 	// so the connects of h.dev show exactly what one round dialed.
-	s.prober = newStatusProber(h.keys, s.conn.connect, func() time.Duration { return time.Hour }, func(key string, r probeResult) { got <- report{key, r} })
+	s.prober = newStatusProber(h.keys, s.conn.connect, func() time.Duration { return time.Hour }, func(key string, r probeResult) { hook(t, got, report{key, r}) })
 	t.Cleanup(func() { s.prober.Stop(); <-s.prober.Done() })
 	for _, host := range []string{"open.example.com", "other.example.com"} {
 		h.keys.Set(host, "admin", "secret-1")
@@ -732,7 +744,7 @@ func TestOpenDeviceWindowReplacesBackgroundProbe(t *testing.T) {
 		s.prober.round(s.items)
 		out := map[string]probeResult{}
 		for len(got) > 0 {
-			r := <-got
+			r := take(t, got)
 			out[r.key] = r.r
 			s.applyProbe(r.key, r.r)
 		}
@@ -820,7 +832,7 @@ func TestClosingDeviceWindowWakesProbe(t *testing.T) {
 	h := newStart(t)
 	s := h.s
 	got := make(chan probeResult, 4)
-	s.prober = newStatusProber(h.keys, s.conn.connect, func() time.Duration { return time.Hour }, func(_ string, r probeResult) { got <- r })
+	s.prober = newStatusProber(h.keys, s.conn.connect, func() time.Duration { return time.Hour }, func(_ string, r probeResult) { hook(t, got, r) })
 	t.Cleanup(func() { s.prober.Stop(); <-s.prober.Done() })
 	addFavorites(t, h, favorites.Favorite{Host: "plain.example.com", Username: "admin"})
 	k := deviceKey("plain.example.com", "admin")
@@ -841,7 +853,7 @@ func TestClosingDeviceWindowWakesProbe(t *testing.T) {
 	}
 	// The round the wake starts turns the dot neutral: no TLS, no login.
 	s.prober.round(s.items)
-	s.applyProbe(k, <-got)
+	s.applyProbe(k, take(t, got))
 	if s.rows[k].Dot() != widgets.DotUnknown || len(h.dev.Configs()) != 0 {
 		t.Fatalf("dot %v, %d connects", s.rows[k].Dot(), len(h.dev.Configs()))
 	}

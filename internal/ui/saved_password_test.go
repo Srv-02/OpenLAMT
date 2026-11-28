@@ -97,13 +97,12 @@ func TestCancelAfterPersistRefreshesSavedState(t *testing.T) {
 	s.lookupPassword = func(host, user string, answer func(bool)) {
 		pw, err := h.keys.Get(host, user)
 		answer(err == nil && pw != "")
-		looked <- struct{}{}
+		signal(looked)
 	}
 	s.conn.askPassword = func(_, _ string, _ bool, answer func(string, bool, bool)) { answer("secret-1", true, true) }
 	test.Tap(s.connectBtn)
-	select { // the refresh after the cancelled attempt (the channel orders the reads below)
-	case <-looked:
-	case <-time.After(2 * time.Second):
+	// the refresh after the cancelled attempt (the channel orders the reads below)
+	if _, ok := takeWithin(looked, 2*time.Second*raceScale); !ok {
 		t.Fatal("no keychain refresh after the cancelled attempt")
 	}
 	if s.values["password"].Text != "Saved in keychain" || !s.saved[deviceKey("device.example.com", "admin")] {

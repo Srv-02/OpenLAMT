@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -207,5 +210,28 @@ func hook[T any](t errorfer, ch chan<- T, v T) {
 	case ch <- v:
 	default:
 		t.Errorf("hook channel full (cap %d)", cap(ch))
+	}
+}
+
+// Every test of this package builds its app with newTestApp: with Fyne's own test app a
+// background goroutine runs its fyne.Do callbacks itself, next to the test goroutine (#203).
+func TestUITestsUseQueueApp(t *testing.T) {
+	files, err := filepath.Glob("*_test.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no test files: %v", err)
+	}
+	for _, f := range files {
+		if f == "uiqueue_test.go" {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(src), "\n") {
+			if strings.Contains(line, "test.NewTempApp(") || strings.Contains(line, "test.NewApp(") {
+				t.Errorf("%s:%d: use newTestApp(t)", f, i+1)
+			}
+		}
 	}
 }

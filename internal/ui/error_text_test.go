@@ -7,7 +7,6 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
-	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 
 	"github.com/Srv-02/openlamt/internal/amt"
@@ -26,7 +25,7 @@ func TestMismatchWarningTextColor(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			restoreDarkVariant(t)
-			a := test.NewTempApp(t)
+			a := newTestApp(t)
 			reportVariant(t, a, c.v)
 			w := a.NewWindow("x")
 			w.Resize(fyne.NewSize(900, 600))

@@ -48,10 +48,16 @@ func newCheckStart(t *testing.T, a fyne.App, f *fakeCheck) *StartWindow {
 	return s
 }
 
+// tapDrain taps and runs the callbacks the inline localRun posted with fyne.Do (#203).
+func tapDrain(o fyne.CanvasObject) {
+	test.Tap(o.(fyne.Tappable))
+	uiDrain()
+}
+
 func newCheckApp(t *testing.T) fyne.App {
 	t.Helper()
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	a.Settings().SetTheme(style.Theme{})
 	return a
 }
@@ -114,7 +120,7 @@ func TestLocalCheckStates(t *testing.T) {
 			f := &fakeCheck{r: c.r}
 			s := newCheckStart(t, newCheckApp(t), f)
 			before := time.Now()
-			test.Tap(s.checkBtn)
+			tapDrain(s.checkBtn)
 			if f.calls != 1 || s.localChecking || s.checkBtn.Disabled() {
 				t.Fatalf("calls=%d checking=%v disabled=%v", f.calls, s.localChecking, s.checkBtn.Disabled())
 			}
@@ -149,7 +155,7 @@ func TestLocalCheckIsStored(t *testing.T) {
 	a := newCheckApp(t)
 	f := &fakeCheck{r: localme.Result{Found: true, Version: "16.1.25", ControlMode: localme.ModeNone, UUID: "u", Wired: wiredDHCP()}}
 	s := newCheckStart(t, a, f)
-	test.Tap(s.checkBtn)
+	tapDrain(s.checkBtn)
 	stored := a.Preferences().String(prefLocalCheck)
 	if !strings.Contains(stored, `"version":"16.1.25"`) || strings.Contains(strings.ToLower(stored), "password") {
 		t.Fatalf("stored %q", stored)
@@ -173,7 +179,7 @@ func TestLocalCheckDeclined(t *testing.T) {
 	s := newCheckStart(t, a, &fakeCheck{err: localme.ErrDeclined})
 	var shown []error
 	s.onError = func(err error) { shown = append(shown, err) }
-	test.Tap(s.checkBtn)
+	tapDrain(s.checkBtn)
 	texts, _, _ := dialogTexts(s.win)
 	if !strings.Contains(strings.Join(texts, "|"), "Administrator rights were not granted. Nothing was changed.") || len(shown) != 0 {
 		t.Fatalf("dialog %q, errors %v", texts, shown)
@@ -193,7 +199,7 @@ func TestLocalCheckFailureKeepsLastResult(t *testing.T) {
 	s := newCheckStart(t, a, f)
 	var shown []error
 	s.onError = func(err error) { shown = append(shown, err) }
-	test.Tap(s.checkBtn)
+	tapDrain(s.checkBtn)
 	if len(shown) != 1 || s.localRow.Host() != "AMT 16.1 · CCM" || s.checkBtn.Disabled() {
 		t.Fatalf("errors %v, subline %q", shown, s.localRow.Host())
 	}
@@ -209,15 +215,17 @@ func TestLocalCheckRunsOnce(t *testing.T) {
 	s := newCheckStart(t, newCheckApp(t), f)
 	var pending func()
 	s.localRun = func(fn func()) { pending = fn }
-	test.Tap(s.checkBtn)
+	tapDrain(s.checkBtn)
 	if !s.checkBtn.Disabled() || !s.localChecking {
 		t.Fatal("Check enabled while it runs")
 	}
 	s.runLocalCheck()
+	uiDrain()
 	if pending == nil || f.calls != 0 {
 		t.Fatalf("calls=%d", f.calls)
 	}
 	pending()
+	uiDrain()
 	if f.calls != 1 || s.checkBtn.Disabled() || s.localRow.Host() != "No Intel AMT found" {
 		t.Fatalf("calls=%d disabled=%v", f.calls, s.checkBtn.Disabled())
 	}
@@ -247,7 +255,7 @@ func TestLocalCheckBetaMarker(t *testing.T) {
 // TestActivationRowHasHelp: the Activation row carries the ⓘ of #8.
 func TestActivationRowHasHelp(t *testing.T) {
 	s := newCheckStart(t, newCheckApp(t), &fakeCheck{r: localme.Result{Found: true, Version: "16.1.25", ControlMode: localme.ModeCCM}})
-	test.Tap(s.checkBtn)
+	tapDrain(s.checkBtn)
 	var help *widgets.InfoButton
 	walk(s.localCard, func(c fyne.CanvasObject) {
 		if b, ok := c.(*widgets.InfoButton); ok {
@@ -281,7 +289,7 @@ func TestLocalCheckShots(t *testing.T) {
 		}
 		s := newCheckStart(t, newCheckApp(t), f)
 		if r != nil {
-			test.Tap(s.checkBtn)
+			tapDrain(s.checkBtn)
 		}
 		out, err := os.Create(filepath.Join(dir, name))
 		if err != nil {

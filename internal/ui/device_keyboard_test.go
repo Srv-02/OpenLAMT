@@ -19,11 +19,11 @@ func keyboardDevice(t *testing.T, fav *favorites.Favorite) (*deviceHarness, *fak
 	store := &fakeLayouts{fav: fav}
 	h.d.layouts = store
 	loaded := make(chan struct{}, 1)
-	h.d.onQualityLoaded = func() { loaded <- struct{}{} }
+	h.d.onQualityLoaded = func() { hook(t, loaded, struct{}{}) }
 	h.d.loadQuality()
 	recv(t, loaded)
 	saved := make(chan struct{}, 8)
-	h.d.onKeyboardSaved = func() { saved <- struct{}{} }
+	h.d.onKeyboardSaved = func() { hook(t, saved, struct{}{}) }
 	return h, store, saved
 }
 
@@ -107,7 +107,7 @@ func TestKeyboardLayoutChoiceIsUsedWhenTyping(t *testing.T) {
 	h.d.layoutChoice, h.d.layoutChosen = "us", true
 	h.run(t)
 	if len(h.errs) != 0 {
-		t.Fatalf("err %v", describe(<-h.errs))
+		t.Fatalf("err %v", describe(take(t, h.errs)))
 	}
 	// US types '<' as Shift+Comma: Shift down, Comma down, Comma up, Shift up. The test server
 	// records asynchronously, so wait for all four before DE runs (issue #118).
@@ -126,7 +126,7 @@ func TestKeyboardMenuReportsWriteError(t *testing.T) {
 	store.setErr = errors.New("disk full")
 	pickKeyboard(t, h, "German")
 	recv(t, saved)
-	if err := <-h.errs; err == nil || err.Error() != "disk full" {
+	if err := take(t, h.errs); err == nil || err.Error() != "disk full" {
 		t.Fatalf("err %v", err)
 	}
 }

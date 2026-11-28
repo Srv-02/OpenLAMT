@@ -229,7 +229,7 @@ func TestQualityMenuSavesPerFavorite(t *testing.T) {
 	store := &fakeLayouts{fav: &favorites.Favorite{Host: "device.example.com", Username: "admin"}}
 	h.d.layouts = store
 	saved := make(chan struct{}, 4)
-	h.d.onQualitySaved = func() { saved <- struct{}{} }
+	h.d.onQualitySaved = func() { hook(t, saved, struct{}{}) }
 
 	if h.d.quality.Disabled() || !h.d.qualityItems[kvm.QualityHigh].Checked || h.d.qualityItems[kvm.QualityLow].Checked {
 		t.Fatal("High must be the checked default")
@@ -283,7 +283,7 @@ func TestQualityMenuSavesPerFavorite(t *testing.T) {
 	store.setErr = errors.New("disk full")
 	h.d.setQuality(kvm.QualityLow)
 	recv(t, saved)
-	if err := <-h.errs; err == nil || err.Error() != "disk full" {
+	if err := take(t, h.errs); err == nil || err.Error() != "disk full" {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -301,7 +301,7 @@ func TestQualityReadFromFavoriteOnOpen(t *testing.T) {
 	} {
 		h := newDevice(t, a, &session.Fake{FP: fp}, true)
 		loaded := make(chan struct{}, 1)
-		h.d.onQualityLoaded = func() { loaded <- struct{}{} }
+		h.d.onQualityLoaded = func() { hook(t, loaded, struct{}{}) }
 		h.d.layouts = &fakeLayouts{fav: c.fav}
 		h.d.loadQuality() // as Show does; without the poller, whose reads run beside it in tests
 		recv(t, loaded)
@@ -318,7 +318,7 @@ func TestQualityReadFromFavoriteOnOpen(t *testing.T) {
 	block := make(chan struct{})
 	h.d.layouts = &fakeLayouts{fav: &favorites.Favorite{Quality: favorites.QualityLow}, block: block}
 	loaded := make(chan struct{}, 1)
-	h.d.onQualityLoaded = func() { loaded <- struct{}{} }
+	h.d.onQualityLoaded = func() { hook(t, loaded, struct{}{}) }
 	h.d.loadQuality()
 	h.d.qualityChosen = true // as setQuality does; its own write would block on the fake as well
 	close(block)
@@ -338,7 +338,7 @@ func TestEmptyStateAndStatusBar(t *testing.T) {
 		t.Fatalf("empty %v %q %q", d.emptyState.Visible(), d.emptyBtn.Text, d.kvmLine.Text)
 	}
 	test.Tap(d.emptyBtn)
-	answer := <-h.asked
+	answer := take(t, h.asked)
 	if d.emptyBtn.Text != lang.L("Cancel") || d.kvmLine.Text != "Connecting KVM…" || !d.kvmOn() {
 		t.Fatalf("connecting: %q %q", d.emptyBtn.Text, d.kvmLine.Text)
 	}
@@ -354,7 +354,7 @@ func TestEmptyStateAndStatusBar(t *testing.T) {
 	}
 
 	test.Tap(d.emptyBtn) // Cancel while the consent dialog waits
-	<-h.asked
+	take(t, h.asked)
 	test.Tap(d.emptyBtn)
 	recv(t, h.changed)
 	if d.kvmClient != nil || d.emptyBtn.Text != "Connect KVM" || len(h.errs) != 0 {

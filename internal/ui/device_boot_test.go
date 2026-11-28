@@ -51,8 +51,8 @@ func bootWindow(t *testing.T, ps models.PowerState, info amt.BootInfo, consent b
 	bootRoute = func(string) (netip.Addr, error) { return netip.MustParseAddr("127.0.0.1"), nil }
 	t.Cleanup(func() { bootAddresses, bootRoute = oldAddrs, oldRoute })
 	h := &bootHarness{deviceHarness: newDevice(t, test.NewTempApp(t), dev, true), shown: make(chan struct{}, 4), asked: make(chan func(string, bool), 4)}
-	h.d.onConfirmShown = func() { h.shown <- struct{}{} }
-	h.d.askConsent = func(answer func(string, bool)) func() { h.asked <- answer; return func() {} }
+	h.d.onConfirmShown = func() { hook(t, h.shown, struct{}{}) }
+	h.d.askConsent = func(answer func(string, bool)) func() { hook(t, h.asked, answer); return func() {} }
 	h.show(t)
 	return h
 }
@@ -263,7 +263,7 @@ func TestBootErrorIsReported(t *testing.T) {
 	test.Tap(b.action)
 	h.finished(t)
 	var me *amt.MethodError
-	if err := <-h.errs; !errors.As(err, &me) || h.d.powerBtn.Disabled() {
+	if err := take(t, h.errs); !errors.As(err, &me) || h.d.powerBtn.Disabled() {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -397,7 +397,7 @@ func TestBootFromFileTimeout(t *testing.T) {
 	test.Tap(b.action)
 	h.finished(t)
 	h.finished(t)
-	err := <-h.errs
+	err := take(t, h.errs)
 	if describe(err) != "Büro did not download the image. Check the firewall on this computer." || len(h.dev.Cfg.Certificates) != 0 {
 		t.Fatalf("%q certs %d", describe(err), len(h.dev.Cfg.Certificates))
 	}
@@ -414,7 +414,7 @@ func TestBootFromFilePortInUse(t *testing.T) {
 	defer ln.Close()
 	test.Tap(b.action)
 	h.finished(t)
-	err = <-h.errs
+	err = take(t, h.errs)
 	if describe(err) != "Port "+b.port.Text+" is in use. Choose another port." {
 		t.Fatalf("%q", describe(err))
 	}
@@ -430,7 +430,7 @@ func TestBootFromFileRefusedRemovesRoot(t *testing.T) {
 	b, _ := fileDialog(t, h)
 	test.Tap(b.action)
 	h.finished(t)
-	<-h.errs
+	take(t, h.errs)
 	if len(h.dev.Cfg.Certificates) != 0 || h.d.boot.ocr != nil {
 		t.Fatal("root or run left")
 	}

@@ -229,7 +229,7 @@ func TestPowerRawAccessDeniedFaultShowsPermissionMessage(t *testing.T) {
 	h.tapPower(t, amt.PowerOn)
 	recv(t, h.actionDone)
 	recv(t, h.applied)
-	err := <-h.errs
+	err := take(t, h.errs)
 	if got := describe(err); got != "This account is not allowed to do this on the device." {
 		t.Fatalf("describe = %q (err %v)", got, err)
 	}

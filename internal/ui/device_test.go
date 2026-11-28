@@ -49,10 +49,10 @@ func newDevice(t *testing.T, a fyne.App, dev *session.Fake, tls bool) *deviceHar
 		t.Fatal(err)
 	}
 	h := &deviceHarness{dev: dev, applied: make(chan struct{}, 64), actionDone: make(chan struct{}, 8), errs: make(chan error, 8), closed: make(chan struct{}, 1)}
-	h.d = NewDeviceWindow(a, s, "Büro", st, NewSettings(a.Preferences()), func() { h.wasClosed = true; h.closed <- struct{}{} })
-	h.d.onApplied = func() { h.applied <- struct{}{} }
-	h.d.onActionDone = func() { h.actionDone <- struct{}{} }
-	h.d.onError = func(err error) { h.errs <- err }
+	h.d = NewDeviceWindow(a, s, "Büro", st, NewSettings(a.Preferences()), func() { h.wasClosed = true; hook(t, h.closed, struct{}{}) })
+	h.d.onApplied = func() { signal(h.applied) }
+	h.d.onActionDone = func() { hook(t, h.actionDone, struct{}{}) }
+	h.d.onError = func(err error) { hook(t, h.errs, err) }
 	t.Cleanup(func() {
 		if !h.wasClosed { // the test driver panics when a window is closed twice
 			h.d.win.Close()
@@ -237,7 +237,7 @@ func TestPowerErrorReported(t *testing.T) {
 	h.tapPower(t, amt.PowerOn)
 	recv(t, h.actionDone)
 	recv(t, h.applied) // the read after the action
-	if err := <-h.errs; err == nil || err.Error() != "boom" {
+	if err := take(t, h.errs); err == nil || err.Error() != "boom" {
 		t.Fatalf("err = %v", err)
 	}
 	if h.d.powerBtn.Disabled() || h.d.powerItems[amt.PowerOn].Disabled {
@@ -280,7 +280,7 @@ func TestMismatchDuringSessionAbortsWithWarning(t *testing.T) {
 	h.dev.SetStatusErr(mm)
 	h.d.poller.Refresh()
 	recv(t, h.applied)
-	if err := <-h.errs; !errors.Is(err, mm) {
+	if err := take(t, h.errs); !errors.Is(err, mm) {
 		t.Fatalf("err = %v", err)
 	}
 	if !h.d.aborted || !h.d.powerBtn.Disabled() || !h.d.powerItems[amt.PowerOn].Disabled || !strings.Contains(h.d.message.Text, "device.example.com") {
@@ -301,7 +301,7 @@ func TestMismatchDuringSessionAbortsWithWarning(t *testing.T) {
 		t.Fatal("Power menu opened after abort")
 	}
 	h.d.run(amt.PowerOn) // a stale menu entry: refused as well
-	time.Sleep(20 * time.Millisecond)
+	uiSleep(20 * time.Millisecond)
 	if h.dev.Calls() != calls || len(h.dev.Powered()) != powered || len(h.errs) != 0 {
 		t.Fatal("session still active after mismatch")
 	}
@@ -313,7 +313,7 @@ func TestMismatchReleasesRegistryOnce(t *testing.T) {
 	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, true)
 	h.d.apply(amt.Status{}, mm)
 	recv(t, h.closed) // abort told the start window
-	<-h.errs
+	take(t, h.errs)
 	h.d.poller.Stop()
 	h.d.win.Close() // user closes the dead window afterwards: no second notification
 	if len(h.closed) != 0 {
@@ -328,7 +328,7 @@ func TestStoppedActionIsSilent(t *testing.T) {
 	h.d.execute(amt.PowerOn)
 	recv(t, h.actionDone)
 	if len(h.errs) != 0 {
-		t.Fatalf("ErrStopped reported: %v", <-h.errs)
+		t.Fatalf("ErrStopped reported: %v", take(t, h.errs))
 	}
 }
 
@@ -340,7 +340,7 @@ func TestMismatchOnPowerActionAborts(t *testing.T) {
 	h.tapPower(t, amt.PowerOn)
 	recv(t, h.actionDone)
 	recv(t, h.applied) // the read after the action (ignored: aborted)
-	if err := <-h.errs; !errors.Is(err, mm) {
+	if err := take(t, h.errs); !errors.Is(err, mm) {
 		t.Fatalf("err = %v", err)
 	}
 	if !h.d.aborted || !h.d.powerBtn.Disabled() || !h.d.powerItems[amt.PowerOff].Disabled {
@@ -362,7 +362,7 @@ func TestCloseStopsPollerAndNotifies(t *testing.T) {
 	h.d.poller.Stop() // idempotent, waits for the loop to end before the snapshot
 	h.d.poller.Refresh()
 	calls := h.dev.Calls()
-	time.Sleep(20 * time.Millisecond)
+	uiSleep(20 * time.Millisecond)
 	if h.dev.Calls() != calls {
 		t.Fatal("poller still running after close")
 	}
@@ -404,7 +404,7 @@ func TestErrorAfterCloseDuringActionIsSilent(t *testing.T) {
 	close(h.dev.PowerGate)
 	recv(t, h.actionDone)
 	if len(h.errs) != 0 {
-		t.Fatalf("error dialog on a closed window: %v", <-h.errs)
+		t.Fatalf("error dialog on a closed window: %v", take(t, h.errs))
 	}
 }
 
@@ -429,7 +429,7 @@ func TestAbortClosesIdleConnections(t *testing.T) {
 	mm := &amt.FingerprintMismatchError{Host: "device.example.com", Expected: fp, Actual: strings.Repeat("cd", 32)}
 	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, true)
 	h.d.apply(amt.Status{}, mm)
-	<-h.errs
+	take(t, h.errs)
 	waitFor(t, func() bool { return h.dev.IdleClosed() == 1 })
 }
 
@@ -442,20 +442,18 @@ func biosHarness(t *testing.T, consent bool) (*deviceHarness, chan func(string, 
 	h := newDevice(t, test.NewTempApp(t), dev, true)
 	asked := make(chan func(string, bool), 4)
 	hidden := new(atomic.Bool)
-	h.d.askConsent = func(answer func(string, bool)) func() { asked <- answer; return func() { hidden.Store(true) } }
+	h.d.askConsent = func(answer func(string, bool)) func() { hook(t, asked, answer); return func() { hidden.Store(true) } }
 	h.show(t)
 	return h, asked, hidden
 }
 
 func recvAnswer(t *testing.T, asked chan func(string, bool)) func(string, bool) {
 	t.Helper()
-	select {
-	case a := <-asked:
-		return a
-	case <-time.After(2 * time.Second):
+	a, ok := takeWithin(asked, 2*time.Second*raceScale)
+	if !ok {
 		t.Fatal("no consent dialog")
-		return nil
 	}
+	return a
 }
 
 // Reboot to BIOS on a device that requires user consent (CCM) shows the KVM consent dialog
@@ -495,7 +493,7 @@ func TestRebootToBIOSWrongConsentReported(t *testing.T) {
 	recvAnswer(t, asked)("654321", true)
 	recv(t, h.actionDone)
 	var ce *amt.ConsentError
-	if err := <-h.errs; !errors.As(err, &ce) || len(h.dev.Powered()) != 0 {
+	if err := take(t, h.errs); !errors.As(err, &ce) || len(h.dev.Powered()) != 0 {
 		t.Fatalf("err %v powered %v", err, h.dev.Powered())
 	}
 }
@@ -521,9 +519,7 @@ func TestRebootToBIOSConsentEndsWithWindow(t *testing.T) {
 	recv(t, h.closed)
 	stopped := make(chan struct{})
 	go func() { h.d.poller.Stop(); close(stopped) }()
-	select {
-	case <-stopped:
-	case <-time.After(2 * time.Second):
+	if _, ok := takeWithin(stopped, 2*time.Second*raceScale); !ok {
 		t.Fatal("poller held by the consent dialog after close")
 	}
 	if !hidden.Load() || len(h.dev.Powered()) != 0 || len(h.errs) != 0 {

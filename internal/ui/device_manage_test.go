@@ -36,12 +36,11 @@ func newManageDevice(t *testing.T, dev *session.Fake) *manageDevice {
 // wait applies the next read result of device management.
 func (h *manageDevice) wait(t *testing.T) {
 	t.Helper()
-	select {
-	case f := <-h.loaded:
-		f()
-	case <-time.After(2 * time.Second):
+	f, ok := takeWithin(h.loaded, 2*time.Second*raceScale)
+	if !ok {
 		t.Fatal("no read result")
 	}
+	f()
 }
 
 // TestManageOpensSidebarWithHardware: the first Manage creates the device management and shows
@@ -86,7 +85,7 @@ func TestManageOpensSidebarWithHardware(t *testing.T) {
 
 	// Errors go to the window.
 	m.deps.onError(errors.New("boom"))
-	if err := <-h.errs; err.Error() != "boom" {
+	if err := take(t, h.errs); err.Error() != "boom" {
 		t.Fatalf("error %v", err)
 	}
 
@@ -157,7 +156,7 @@ func TestMismatchClosesManagement(t *testing.T) {
 	test.Tap(m.side.popOut)
 	mm := &amt.FingerprintMismatchError{Host: "device.example.com", Expected: fp, Actual: strings.Repeat("cd", 32)}
 	h.d.apply(amt.Status{}, mm)
-	<-h.errs
+	take(t, h.errs)
 	if !m.closed || m.win != nil {
 		t.Fatalf("closed %v window %v", m.closed, m.win != nil)
 	}
@@ -173,7 +172,7 @@ func TestAbortLocksClosedManage(t *testing.T) {
 
 	h := newManageDevice(t, &session.Fake{HW: exampleHW()})
 	h.d.apply(amt.Status{}, mm)
-	<-h.errs
+	take(t, h.errs)
 	if !h.d.manageBtn.Disabled() {
 		t.Fatal("Manage enabled after the abort")
 	}
@@ -186,7 +185,7 @@ func TestAbortLocksClosedManage(t *testing.T) {
 	test.Tap(h2.d.manageBtn)
 	h2.wait(t)
 	h2.d.apply(amt.Status{}, mm)
-	<-h2.errs
+	take(t, h2.errs)
 	if h2.d.manageBtn.Disabled() || !h2.d.manageOpen() {
 		t.Fatalf("open sidebar: Manage disabled %v, open %v", h2.d.manageBtn.Disabled(), h2.d.manageOpen())
 	}

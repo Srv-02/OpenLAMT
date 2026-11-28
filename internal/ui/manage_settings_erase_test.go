@@ -308,21 +308,21 @@ func TestEraseRunsConsentInTheDeviceWindow(t *testing.T) {
 	o := amt.EraseOptions{Platform: true, Actions: amt.EraseSSDs}
 	done := make(chan error, 2)
 
-	h.d.startErase(o, c, func(err error) { done <- err })
+	h.d.startErase(o, c, func(err error) { hook(t, done, err) })
 	recvAnswer(t, h.asked)("", false)
 	h.finished(t)
-	if err := <-done; err == nil || len(h.dev.BootFake().Erases()) != 0 || len(h.errs) != 0 {
+	if err := take(t, done); err == nil || len(h.dev.BootFake().Erases()) != 0 || len(h.errs) != 0 {
 		t.Fatalf("cancelled: err %v erases %v", err, h.dev.BootFake().Erases())
 	}
 
-	h.d.startErase(o, c, func(err error) { done <- err })
+	h.d.startErase(o, c, func(err error) { hook(t, done, err) })
 	answer := recvAnswer(t, h.asked)
 	if len(h.dev.BootFake().Erases()) != 0 || !h.d.powerBtn.Disabled() {
 		t.Fatal("erase armed before the consent")
 	}
 	answer("123456", true)
 	h.finished(t)
-	if err := <-done; err != nil {
+	if err := take(t, done); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.dev.BootFake().Erases(); len(got) != 1 || got[0] != o || h.dev.BootConsents() != 2 {
@@ -345,8 +345,8 @@ func TestEraseRefusedWhileAPowerActionRuns(t *testing.T) {
 	h.d.biosCancel = func() { cancelled = true } // the consent dialog of a running Reboot to BIOS
 	h.d.setPowerBusy(true)
 	done := make(chan error, 1)
-	h.d.startErase(amt.EraseOptions{Platform: true, Actions: amt.EraseSSDs}, c, func(err error) { done <- err })
-	if err := <-done; err == nil {
+	h.d.startErase(amt.EraseOptions{Platform: true, Actions: amt.EraseSSDs}, c, func(err error) { hook(t, done, err) })
+	if err := take(t, done); err == nil {
 		t.Fatal("erase started during a power action")
 	}
 	if len(h.errs) != 1 || len(h.asked) != 0 || len(h.dev.BootFake().Erases()) != 0 {

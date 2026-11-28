@@ -34,7 +34,7 @@ func TestDeviceQualityDefaultFollowsGlobalSetting(t *testing.T) {
 			t.Errorf("%s: initial quality %v", c.name, h.d.kvmQuality)
 		}
 		loaded := make(chan struct{}, 1)
-		h.d.onQualityLoaded = func() { loaded <- struct{}{} }
+		h.d.onQualityLoaded = func() { hook(t, loaded, struct{}{}) }
 		h.d.layouts = &fakeLayouts{fav: c.fav}
 		h.d.loadQuality()
 		recv(t, loaded)
@@ -53,7 +53,7 @@ func TestDeviceQualityMenuStoresExplicitChoice(t *testing.T) {
 	store := &fakeLayouts{fav: &favorites.Favorite{}}
 	h.d.layouts = store
 	saved := make(chan struct{}, 1)
-	h.d.onQualitySaved = func() { saved <- struct{}{} }
+	h.d.onQualitySaved = func() { hook(t, saved, struct{}{}) }
 	h.d.setQuality(kvm.QualityLow) // equals the global setting, still stored
 	recv(t, saved)
 	if f := store.stored(); f.Quality != favorites.QualityLow {

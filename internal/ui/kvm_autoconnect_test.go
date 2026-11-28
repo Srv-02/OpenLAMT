@@ -60,19 +60,17 @@ func autoDeviceSetup(t *testing.T, dev *sessionFake, global bool, store fakeFavo
 		changed: make(chan struct{}, 8), frames: make(chan struct{}, 16), asked: make(chan func(string, bool), 4)}
 	h.d.goos = "linux"
 	h.d.view.mapper = newKeyMapper("linux", func() bool { return true })
-	h.d.onKVMChanged = func() { h.changed <- struct{}{} }
+	h.d.onKVMChanged = func() { hook(t, h.changed, struct{}{}) }
 	h.d.wake = nil
-	h.d.view.onFrame = func() { h.frames <- struct{}{} }
-	h.d.askConsent = func(answer func(string, bool)) func() { h.asked <- answer; return func() {} }
+	h.d.view.onFrame = func() { signal(h.frames) }
+	h.d.askConsent = func(answer func(string, bool)) func() { hook(t, h.asked, answer); return func() {} }
 	if statusErr != nil { // the last read before Show failed
 		h.d.apply(amt.Status{}, statusErr)
 	}
 	t.Cleanup(func() { // end a running session and wait for its events before the window closes
 		drain := func() {
 			for {
-				select {
-				case <-h.changed:
-				case <-time.After(300 * time.Millisecond):
+				if _, ok := takeWithin(h.changed, 300*time.Millisecond); !ok {
 					return
 				}
 			}
@@ -89,7 +87,7 @@ func autoDeviceSetup(t *testing.T, dev *sessionFake, global bool, store fakeFavo
 	}
 	loaded := make(chan struct{}, 1)
 	if len(noStore) == 0 {
-		h.d.onQualityLoaded = func() { loaded <- struct{}{} }
+		h.d.onQualityLoaded = func() { hook(t, loaded, struct{}{}) }
 	} else {
 		loaded <- struct{}{} // loadQuality returns early without a store
 	}
@@ -114,7 +112,7 @@ func wantConnected(t *testing.T, h *kvmHarness) {
 
 func wantIdle(t *testing.T, h *kvmHarness) {
 	t.Helper()
-	time.Sleep(150 * time.Millisecond)
+	uiSleep(150 * time.Millisecond)
 	if h.d.kvmClient != nil || h.d.kvmBusy || h.srv.Connections() != 0 || len(h.errs) != 0 {
 		t.Fatalf("connected or connecting: busy=%v conns=%d", h.d.kvmBusy, h.srv.Connections())
 	}
@@ -179,7 +177,7 @@ func TestAutoConnectWaitsForFirstSuccessfulStatus(t *testing.T) {
 	tapKVM(h.d)
 	recv(t, h.changed)
 	h.d.apply(powerOn, nil)
-	time.Sleep(150 * time.Millisecond)
+	uiSleep(150 * time.Millisecond)
 	if h.srv.Connections() != 1 || h.d.kvmClient != nil {
 		t.Fatalf("reconnected: conns=%d", h.srv.Connections())
 	}
@@ -201,7 +199,7 @@ func TestAutoConnectNotAfterManualClickBeforeQualityLoaded(t *testing.T) {
 	h, loaded := autoDeviceSetup(t, dev, true, fakeFavorites{block: block}, nil)
 	h.d.apply(powerOn, nil)
 	tapKVM(h.d)
-	answer := <-h.asked
+	answer := take(t, h.asked)
 	answer("", false)  // cancel the consent dialog
 	recv(t, h.changed) // kvmOpened with the cancelled connect: the channel orders its writes before the reads below
 	close(block)
@@ -221,14 +219,14 @@ func TestAdoptQualityDuringConnectReconnectsAfterOpen(t *testing.T) {
 	dev := &sessionFake{Consent: true, ConsentCode: "123456"}
 	h := newKVMDevice(t, dev, kvmtest.Options{})
 	tapKVM(h.d)
-	answer := <-h.asked
+	answer := take(t, h.asked)
 	h.d.adoptQuality(kvm.QualityLow)
 	if !h.d.adoptPending || h.d.kvmQuality != kvm.QualityLow {
 		t.Fatalf("pending=%v quality=%v", h.d.adoptPending, h.d.kvmQuality)
 	}
 	answer("123456", true)
-	recv(t, h.changed) // the first session opened
-	again := <-h.asked // the reconnect asks for consent as well
+	recv(t, h.changed)        // the first session opened
+	again := take(t, h.asked) // the reconnect asks for consent as well
 	again("123456", true)
 	recv(t, h.changed) // reconnect started
 	recv(t, h.changed) // reconnect finished

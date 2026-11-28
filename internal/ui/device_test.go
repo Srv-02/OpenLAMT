@@ -21,6 +21,7 @@ import (
 )
 
 type deviceHarness struct {
+	t          *testing.T
 	d          *DeviceWindow
 	dev        *session.Fake
 	applied    chan struct{}
@@ -48,7 +49,7 @@ func newDevice(t *testing.T, a fyne.App, dev *session.Fake, tls bool) *deviceHar
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &deviceHarness{dev: dev, applied: make(chan struct{}, 64), actionDone: make(chan struct{}, 8), errs: make(chan error, 8), closed: make(chan struct{}, 1)}
+	h := &deviceHarness{t: t, dev: dev, applied: make(chan struct{}, 64), actionDone: make(chan struct{}, 8), errs: make(chan error, 8), closed: make(chan struct{}, 1)}
 	h.d = NewDeviceWindow(a, s, "Büro", st, NewSettings(a.Preferences()), func() { h.wasClosed = true; hook(t, h.closed, struct{}{}) })
 	h.d.onApplied = func() { signal(h.applied) }
 	h.d.onActionDone = func() { hook(t, h.actionDone, struct{}{}) }

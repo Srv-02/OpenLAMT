@@ -44,24 +44,22 @@ func snapshots(h *kvmHarness) chan kvmSnap {
 	ch := make(chan kvmSnap, 32)
 	h.d.onKVMChanged = func() {
 		d := h.d
-		ch <- kvmSnap{client: d.kvmClient, reconnecting: d.kvmReconnecting, status: d.kvmStatus.Text,
+		hook(h.t, ch, kvmSnap{client: d.kvmClient, reconnecting: d.kvmReconnecting, status: d.kvmStatus.Text,
 			kvmOn: d.kvmOn(), cadOff: d.cadBtn.Disabled(), fullOff: d.fullBtn.Disabled(),
 			image: d.view.img.Image != nil, red: d.view.front != nil && d.view.front.RGBAAt(1, 1).R >= 240,
 			idleTimer: d.idleTimer, lastInput: d.lastInput, errs: len(h.errs),
-			freed: d.view.client == nil && d.view.front == nil && d.view.back == nil && d.view.img.Image == nil}
+			freed: d.view.client == nil && d.view.front == nil && d.view.back == nil && d.view.img.Image == nil})
 	}
 	return ch
 }
 
 func next(t *testing.T, ch chan kvmSnap) kvmSnap {
 	t.Helper()
-	select {
-	case s := <-ch:
-		return s
-	case <-time.After(3 * time.Second):
+	s, ok := takeWithin(ch, 3*time.Second*raceScale)
+	if !ok {
 		t.Fatal("timeout")
-		return kvmSnap{}
 	}
+	return s
 }
 
 // running checks that a snapshot shows an unchanged running session: no status, the
@@ -116,7 +114,7 @@ func TestKVMReconnectsWhenAMTDropsSession(t *testing.T) {
 	if s.client != nil || s.reconnecting || s.status != "KVM session closed." || s.image || s.idleTimer != nil {
 		t.Fatalf("after disconnect: %+v", s)
 	}
-	time.Sleep(300 * time.Millisecond)
+	uiSleep(300 * time.Millisecond)
 	if h.srv.Connections() != 4 || len(snaps) != 0 {
 		t.Fatal("reconnected after Disconnect KVM")
 	}
@@ -135,7 +133,7 @@ func TestKVMNoReconnectForShortSession(t *testing.T) {
 	if s.client != nil || s.reconnecting || !strings.HasPrefix(s.status, "KVM session ended: ") || s.kvmOn || s.image {
 		t.Fatalf("after drop: %+v", s)
 	}
-	time.Sleep(100 * time.Millisecond)
+	uiSleep(100 * time.Millisecond)
 	if h.srv.Connections() != 1 {
 		t.Fatalf("connections %d", h.srv.Connections())
 	}
@@ -197,7 +195,7 @@ func TestKVMQualitySwitchReconnects(t *testing.T) {
 	store := &fakeLayouts{fav: &favorites.Favorite{Host: "device.example.com", Username: "admin"}}
 	h.d.layouts = store
 	saved := make(chan struct{}, 4)
-	h.d.onQualitySaved = func() { saved <- struct{}{} }
+	h.d.onQualitySaved = func() { hook(t, saved, struct{}{}) }
 	h.d.wake = wakeScreen
 	h.d.idleTimeout = func() time.Duration { return time.Hour }
 	snaps := snapshots(h)
@@ -251,12 +249,11 @@ func TestKVMQualitySwitchReconnects(t *testing.T) {
 	// AMT asks for the consent code again: the dialog of a normal connect.
 	dev.Consent, dev.ConsentCode = true, "123456"
 	choose(kvm.QualityHigh)
-	select {
-	case answer := <-h.asked:
-		answer("123456", true)
-	case <-time.After(3 * time.Second):
+	answer, ok := takeWithin(h.asked, 3*time.Second*raceScale)
+	if !ok {
 		t.Fatal("no consent dialog")
 	}
+	answer("123456", true)
 	high := reopened(low.client)
 	if high.client.Quality() != kvm.QualityHigh || store.fav.Quality != favorites.QualityHigh {
 		t.Fatalf("quality %v stored %q", high.client.Quality(), store.fav.Quality)
@@ -264,7 +261,7 @@ func TestKVMQualitySwitchReconnects(t *testing.T) {
 	if q := dev.Qualities(); len(q) != 3 || q[0] != kvm.QualityHigh || q[1] != kvm.QualityLow || q[2] != kvm.QualityHigh {
 		t.Fatalf("qualities %v", q)
 	}
-	time.Sleep(50 * time.Millisecond)
+	uiSleep(50 * time.Millisecond)
 	if keys := keysPerConnection(h.srv); len(keys) != 3 || !isWakeTwice(keys[0]) || len(keys[1]) != 0 || len(keys[2]) != 0 {
 		t.Fatalf("wake keys per connection %v", keys)
 	}
@@ -286,7 +283,7 @@ func TestKVMDisconnectDuringQualitySwitch(t *testing.T) {
 	h.d.view.onFrame = func() {
 		h.d.setQuality(kvm.QualityLow) // closes the session for the switch
 		h.d.disconnectKVM()
-		h.frames <- struct{}{}
+		signal(h.frames)
 	}
 	tapKVM(h.d)
 	next(t, snaps)
@@ -295,7 +292,7 @@ func TestKVMDisconnectDuringQualitySwitch(t *testing.T) {
 	if s.client != nil || s.reconnecting || s.status != "KVM session closed." {
 		t.Fatalf("after disconnect: %+v", s)
 	}
-	time.Sleep(100 * time.Millisecond)
+	uiSleep(100 * time.Millisecond)
 	if h.srv.Connections() != 1 || len(snaps) != 0 {
 		t.Fatal("reconnected after Disconnect KVM")
 	}

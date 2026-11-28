@@ -52,7 +52,7 @@ func captureDevice(t *testing.T, folder string, noFrame bool) (*kvmHarness, *fak
 	h.d.capture.pickers = save.pickers()
 	h.d.capture.now = func() time.Time { return captureAt }
 	h.d.capture.checkSync = true
-	h.d.capture.onSaved = func() { saved <- struct{}{} }
+	h.d.capture.onSaved = func() { hook(t, saved, struct{}{}) }
 	h.connect(t, !noFrame)
 	return h, save, saved
 }

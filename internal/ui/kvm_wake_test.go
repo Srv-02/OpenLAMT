@@ -54,7 +54,7 @@ func TestKVMConnectWakesScreenTwice(t *testing.T) {
 	h.connect(t, true)
 	last := h.d.lastInput
 	waitInput(t, h.srv, 4)
-	time.Sleep(100 * time.Millisecond)
+	uiSleep(100 * time.Millisecond)
 	if keys := keysPerConnection(h.srv); len(keys) != 1 || !isWakeTwice(keys[0]) {
 		t.Fatalf("keys %x", keys)
 	}
@@ -77,7 +77,7 @@ func TestKVMDisconnectBeforeSecondWakeSendsNoMore(t *testing.T) {
 	// first frame as the disconnect, and a Close between its press and release cuts the pair.
 	waitInput(t, h.srv, 2)
 	h.disconnect(t)
-	time.Sleep(700 * time.Millisecond)
+	uiSleep(700 * time.Millisecond)
 	if keys := keysPerConnection(h.srv); len(keys) != 1 || !isWakePair(keys[0]) {
 		t.Fatalf("keys %x", keys)
 	}
@@ -105,7 +105,7 @@ func TestKVMReconnectDoesNotWakeScreen(t *testing.T) {
 		}
 		recv(t, h.frames) // every reconnected session gets its first frame
 	}
-	time.Sleep(100 * time.Millisecond)
+	uiSleep(100 * time.Millisecond)
 	keys := keysPerConnection(h.srv)
 	if len(keys) != 3 || !isWakeTwice(keys[0]) || len(keys[1]) != 0 || len(keys[2]) != 0 {
 		t.Fatalf("keys per connection %x", keys)

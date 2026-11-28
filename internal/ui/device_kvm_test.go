@@ -48,10 +48,13 @@ func newKVMDevice(t *testing.T, dev *sessionFake, opts kvmtest.Options) *kvmHarn
 		changed: make(chan struct{}, 8), frames: make(chan struct{}, 16), asked: make(chan func(string, bool), 4)}
 	h.d.goos = "linux"
 	h.d.view.mapper = newKeyMapper("linux", func() bool { return true })
-	h.d.onKVMChanged = func() { h.changed <- struct{}{} }
+	h.d.onKVMChanged = func() { hook(t, h.changed, struct{}{}) }
 	h.d.wake = nil // the wake tests (kvm_wake_test.go) switch it back on
-	h.d.view.onFrame = func() { h.frames <- struct{}{} }
-	h.d.askConsent = func(answer func(string, bool)) func() { h.asked <- answer; return func() { h.hidden.Store(true) } }
+	h.d.view.onFrame = func() { signal(h.frames) }
+	h.d.askConsent = func(answer func(string, bool)) func() {
+		hook(t, h.asked, answer)
+		return func() { h.hidden.Store(true) }
+	}
 	h.show(t)
 	t.Cleanup(func() { // runs before the window closes: end the session, wait for its loop
 		if c := h.d.kvmClient; c != nil {
@@ -96,11 +99,10 @@ func (h *kvmHarness) loopsDone(t *testing.T) {
 	t.Helper()
 	done := make(chan struct{})
 	go func() { h.d.view.loops.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
+	if _, ok := takeWithin(done, 5*time.Second*raceScale); !ok {
 		t.Fatal("frame loop still running")
 	}
+	uiDrain() // the loop ends once it has posted kvmEnded: run it
 }
 
 func TestKVMConnectShowsFrameAndDisconnects(t *testing.T) {
@@ -140,7 +142,7 @@ func TestKVMConsentDialog(t *testing.T) {
 	dev := &sessionFake{Consent: true, ConsentCode: "123456"}
 	h := newKVMDevice(t, dev, kvmtest.Options{})
 	tapKVM(h.d)
-	answer := <-h.asked
+	answer := take(t, h.asked)
 	if !h.d.kvmOn() || !h.d.quality.Disabled() || h.d.kvmStatus.Text != "Connecting KVM…" {
 		t.Fatalf("controls while connecting: active=%v %q", h.d.kvmOn(), h.d.kvmStatus.Text)
 	}
@@ -153,22 +155,22 @@ func TestKVMConsentDialog(t *testing.T) {
 	h.disconnect(t)
 
 	tapKVM(h.d) // cancelled dialog: silent
-	(<-h.asked)("", false)
+	take(t, h.asked)("", false)
 	recv(t, h.changed)
 	if h.d.kvmClient != nil || len(h.errs) != 0 || h.d.kvmStatus.Text != "" || h.d.kvmOn() {
 		t.Fatalf("cancel: errs=%d status=%q", len(h.errs), h.d.kvmStatus.Text)
 	}
 
 	tapKVM(h.d) // wrong code: error shown
-	(<-h.asked)("654321", true)
+	take(t, h.asked)("654321", true)
 	recv(t, h.changed)
 	var ce *amt.ConsentError
-	if err := <-h.errs; !errors.As(err, &ce) || !strings.Contains(h.d.kvmStatus.Text, "did not accept the consent code") {
+	if err := take(t, h.errs); !errors.As(err, &ce) || !strings.Contains(h.d.kvmStatus.Text, "did not accept the consent code") {
 		t.Fatalf("wrong code: %v %q", err, h.d.kvmStatus.Text)
 	}
 
 	tapKVM(h.d) // "Disconnect KVM" while the dialog is open cancels and hides it
-	<-h.asked
+	take(t, h.asked)
 	tapKVM(h.d)
 	recv(t, h.changed)
 	if h.d.kvmClient != nil || !h.hidden.Load() || len(h.errs) != 0 {
@@ -184,7 +186,7 @@ func TestKVMOpenErrorsAreShown(t *testing.T) {
 	h := newKVMDevice(t, dev, kvmtest.Options{})
 	tapKVM(h.d)
 	recv(t, h.changed)
-	if err := <-h.errs; !strings.Contains(describe(err), "refused to enable KVM (return value 2)") {
+	if err := take(t, h.errs); !strings.Contains(describe(err), "refused to enable KVM (return value 2)") {
 		t.Fatalf("err %v", err)
 	}
 	if h.d.kvmClient != nil || !h.d.kvmToggleEnabled() || h.d.kvmOn() || h.d.quality.Disabled() {
@@ -194,7 +196,7 @@ func TestKVMOpenErrorsAreShown(t *testing.T) {
 	dev.KVMErr = mm
 	tapKVM(h.d)
 	recv(t, h.changed)
-	if err := <-h.errs; !errors.Is(err, mm) || !h.d.aborted || h.d.kvmToggleEnabled() {
+	if err := take(t, h.errs); !errors.Is(err, mm) || !h.d.aborted || h.d.kvmToggleEnabled() {
 		t.Fatalf("mismatch: %v aborted=%v", err, h.d.aborted)
 	}
 	recv(t, h.closed)
@@ -258,12 +260,12 @@ func TestCloseWindowDuringConnectFreesView(t *testing.T) {
 	dev := &sessionFake{Consent: true, ConsentCode: "123456"}
 	h := newKVMDevice(t, dev, kvmtest.Options{})
 	tapKVM(h.d)
-	(<-h.asked)("123456", true)
+	take(t, h.asked)("123456", true)
 	recv(t, h.changed)
 	recv(t, h.frames)
 	h.disconnect(t)
 	tapKVM(h.d)
-	<-h.asked // the connect waits for the consent code
+	take(t, h.asked) // the connect waits for the consent code
 	h.d.win.Close()
 	recv(t, h.closed)
 	recv(t, h.changed) // kvmOpened with the cancelled connect
@@ -277,12 +279,12 @@ func TestMismatchDuringKVMClosesSession(t *testing.T) {
 	mm := &amt.FingerprintMismatchError{Host: "device.example.com", Expected: fp, Actual: strings.Repeat("cd", 32)}
 	h.d.apply(amt.Status{}, mm)
 	recv(t, h.changed)
-	<-h.errs
+	take(t, h.errs)
 	if !errors.Is(c.Err(), kvm.ErrClosed) || h.d.kvmClient != nil || h.d.kvmToggleEnabled() || !h.d.fullBtn.Disabled() || !h.d.quality.Disabled() {
 		t.Fatalf("after abort: err=%v disabled=%v", c.Err(), !h.d.kvmToggleEnabled())
 	}
 	tapKVM(h.d) // disabled
-	time.Sleep(10 * time.Millisecond)
+	uiSleep(10 * time.Millisecond)
 	if h.srv.Connections() != 1 {
 		t.Fatal("reconnected after abort")
 	}
@@ -427,7 +429,7 @@ func TestKVMInputDefersIdleTimeout(t *testing.T) {
 	h.connect(t, true)
 	h.d.win.Canvas().Focus(h.d.view)
 	for i := 0; i < 8; i++ { // 400 ms of input, every 50 ms
-		time.Sleep(50 * time.Millisecond)
+		uiSleep(50 * time.Millisecond)
 		h.d.view.onInput()
 	}
 	if h.d.idleTimer == nil || len(h.changed) != 0 {
@@ -467,7 +469,7 @@ func TestPowerOffAndCycleCloseKVMFirst(t *testing.T) {
 			h.d.execute(act)
 			deadline := time.Now().Add(5 * time.Second)
 			for !dev.PowerStarted() && time.Now().Before(deadline) {
-				time.Sleep(10 * time.Millisecond)
+				uiSleep(10 * time.Millisecond)
 			}
 			if !dev.PowerStarted() {
 				t.Fatal("power action not sent")
@@ -507,10 +509,15 @@ func TestPlatformEraseClosesKVMFirst(t *testing.T) {
 				t.Fatal(err)
 			}
 			done := make(chan error, 1)
-			h.d.startErase(o, ok, func(err error) { done <- err })
-			select {
-			case b.Gate <- struct{}{}: // the erase job reached the device
-			case <-time.After(5 * time.Second):
+			h.d.startErase(o, ok, func(err error) { hook(t, done, err) })
+			if !uiWait(5*time.Second*raceScale, func() bool {
+				select {
+				case b.Gate <- struct{}{}: // the erase job reached the device
+					return true
+				default:
+					return false
+				}
+			}) {
 				t.Fatal("erase not sent")
 			}
 			kvmOpen := true
@@ -523,7 +530,7 @@ func TestPlatformEraseClosesKVMFirst(t *testing.T) {
 				t.Fatalf("KVM open %v while the erase was sent", kvmOpen)
 			}
 			recv(t, h.actionDone)
-			if err := <-done; err != nil || len(b.Erases()) != 1 {
+			if err := take(t, done); err != nil || len(b.Erases()) != 1 {
 				t.Fatalf("err %v erases %v", err, b.Erases())
 			}
 			if h.d.resumeKVM != o.Platform {
@@ -563,7 +570,7 @@ func TestPowerOffWaitsForCancelledConnect(t *testing.T) {
 	if !h.d.kvmBusy {
 		t.Fatal("not connecting")
 	}
-	time.Sleep(100 * time.Millisecond) // let the dial get through before the cancel
+	uiSleep(100 * time.Millisecond) // let the dial get through before the cancel
 	h.d.execute(amt.PowerOff)
 	release() // OpenKVM returns the open session despite the cancel
 	recv(t, h.actionDone)

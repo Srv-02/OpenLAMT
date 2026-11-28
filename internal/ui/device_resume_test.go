@@ -41,7 +41,7 @@ func (h *kvmHarness) readNow(t *testing.T) {
 // connect again: calls OpenKVM calls in total, no session.
 func (h *kvmHarness) noResume(t *testing.T, calls int) {
 	t.Helper()
-	time.Sleep(3 * kvmResumeWait)
+	uiSleep(3 * kvmResumeWait)
 	h.readNow(t)
 	if q := h.dev.Qualities(); len(q) != calls || h.d.kvmClient != nil || h.d.kvmBusy {
 		t.Fatalf("OpenKVM calls %d, want %d; client %v busy %v", len(q), calls, h.d.kvmClient, h.d.kvmBusy)
@@ -180,7 +180,7 @@ func TestFailedPowerActionResumesKVMAtOnce(t *testing.T) {
 	if h.d.kvmClient == nil || len(dev.Qualities()) != 2 {
 		t.Fatalf("not resumed: client %v calls %d", h.d.kvmClient, len(dev.Qualities()))
 	}
-	if err := <-h.errs; err == nil || len(h.errs) != 0 {
+	if err := take(t, h.errs); err == nil || len(h.errs) != 0 {
 		t.Fatalf("errors: %v and %d more", err, len(h.errs))
 	}
 	h.disconnect(t)

@@ -34,6 +34,7 @@ import (
 const (
 	solGateFile     = "sol_gate.go"
 	solImportPath   = "github.com/Srv-02/openlamt/internal/sol"
+	solRedirPath    = "github.com/Srv-02/openlamt/internal/redir"
 	solGateTypeName = "solConn"
 )
 
@@ -372,10 +373,14 @@ func convTargets(info *types.Info, e ast.Expr, parents []ast.Node) []types.Type 
 //  5. outside sol_gate.go: a field of solConn, the type solConn other than under a * (a
 //     literal, new, a value, a conversion) and a value of type solConn; and an embedded field
 //     in solConn;
-//  6. an import of reflect or unsafe in any file;
+//  6. an import of reflect or unsafe (ways around types), or of internal/redir or a package
+//     below it (a second redirection transport that could carry SOL bytes next to the gate), in
+//     any file;
 //  7. a generic instance (of a function, method or type) with sol.Client anywhere in its type
 //     arguments, also inferred ones, in any file: inside a generic body the client has the type
-//     of a type parameter, which rules 1 to 3 do not see;
+//     of a type parameter, which rules 1 to 3 do not see. The search goes through named types,
+//     so it also fails closed for a generic helper over the entries or gates of the SOL manager
+//     (maps.Values(m.entries), slices.Collect of *solConn): such code must not use generics;
 //  8. an interface (also a constraint) with a method OpenSOL that returns a type parameter;
 //
 // and one violation each if sol_gate.go, solConn, its raw field or send is missing.
@@ -386,7 +391,7 @@ func solGateViolations(fset *token.FileSet, files []*ast.File, pkg *types.Packag
 	}
 	for _, f := range files {
 		for _, imp := range f.Imports {
-			if p, _ := strconv.Unquote(imp.Path.Value); p == "reflect" || p == "unsafe" {
+			if p, _ := strconv.Unquote(imp.Path.Value); p == "reflect" || p == "unsafe" || p == solRedirPath || strings.HasPrefix(p, solRedirPath+"/") {
 				add(imp.Pos(), "6", "import of %s", p)
 			}
 		}
@@ -912,6 +917,12 @@ func f(ctx context.Context, s *fakeSession) { rawSend(ctx, s, []byte("x\r")) }`,
 		"generic identity, no sol import": `import "context"
 func id[T any](x T) T { return x }
 func f(ctx context.Context, s *fakeSession) { c, _ := id(s).OpenSOL(ctx, ""); _ = id(c) }`,
+		"R1 a second transport through redir": `import ("bufio"; "context"; "io"; "github.com/Srv-02/openlamt/internal/redir")
+func f(ctx context.Context) {
+	start := func(r *bufio.Reader, w io.Writer) error { return nil }
+	rc, err := redir.Dial(ctx, redir.Config{Addr: "192.0.2.10:16994"}, redir.SOL, start)
+	if err == nil { _, _ = rc.Write([]byte{0x28, 0, 0, 0, 'x', '\r'}) }
+}`,
 		"opened into an interface": `import ("context"; "io")` + "\n" + `func f(ctx context.Context, s session) io.Writer { w, _ := s.OpenSOL(ctx, ""); return w }`,
 	}
 	// Must stay clean next to either gate: the sentinel errors and the gate's methods are allowed.

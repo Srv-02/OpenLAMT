@@ -194,7 +194,7 @@ func sizeText(n int64) string {
 // mountPrompt is what the person confirming sees before media_mount runs: whether a file or a
 // folder is mounted and its full resolved path (and the path as given when a link led there),
 // so the agent cannot mount another file than the one shown, and, when the call may do it
-// (enable), that IDE-R is turned on.
+// (enable), that the redirection port and IDE-R are turned on.
 func mountPrompt(src mediaSource, given string, size int64, enable bool) string {
 	shown := "«" + visible(src.path) + "»"
 	if g := filepath.Clean(strings.TrimSpace(given)); g != src.path {
@@ -207,7 +207,9 @@ func mountPrompt(src mediaSource, given string, size int64, enable bool) string 
 	if !enable {
 		return what
 	}
-	return what + "; media redirection (IDE-R) is turned on on the device if it is off and stays on"
+	// Turning IDE-R on also turns on the redirection port when it is off (#224).
+	return what + "; the redirection port (needed for KVM, Serial over LAN and IDE-R) and media redirection (IDE-R) are turned on " +
+		"on the device if they are off, and stay on"
 }
 
 func (s *server) mediaMount(ctx context.Context, req *mcp.CallToolRequest, in mediaMountInput, rec *record) (*mcp.CallToolResult, mediaMountOutput, error) {

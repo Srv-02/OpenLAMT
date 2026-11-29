@@ -224,10 +224,10 @@ func (s *server) solRead(ctx context.Context, _ *mcp.CallToolRequest, in solRead
 
 // --- sol_type_text and sol_send_keys
 
-// confirmSOL asks the person in the MCP client before SOL input, when the config wants it, and
-// only for a call that can run: the device needs a running session.
-func (s *server) confirmSOL(req *mcp.CallToolRequest, fav favorites.Favorite, what string, secret bool) (*mcp.CallToolResult, error) {
-	tls := fav.UseTLS
+// confirmSOL asks the person in the MCP client before the SOL input call of tool with input in,
+// when the config wants it, and only for a call that can run: the device needs a running session.
+// tls is the TLS state of the session the call was checked for; solWrite refuses another one.
+func (s *server) confirmSOL(req *mcp.CallToolRequest, fav favorites.Favorite, tool string, in any, what string, secret bool) (tls bool, res *mcp.CallToolResult, err error) {
 	if err := s.sol.use(fav, func(e *solEntry) error {
 		if !e.alive() {
 			return e.endedError()
@@ -235,17 +235,24 @@ func (s *server) confirmSOL(req *mcp.CallToolRequest, fav favorites.Favorite, wh
 		tls = e.tls // the text goes over the open session, whatever the favorite says now
 		return nil
 	}); err != nil {
-		return nil, err
+		return false, nil, err
 	}
-	return s.confirmText(req, fav, what, secret, tls)
+	res, err = s.confirmText(req, fav, tool, in, what, secret, tls)
+	return tls, res, err
 }
 
 // solWrite sends p to the running session of the device of fav through the gate (solConn.send);
-// kind says how the transcript records it, keys are the key names for solKindKeys.
-func (s *server) solWrite(fav favorites.Favorite, p []byte, kind solInputKind, keys []string) error {
+// kind says how the transcript records it, keys are the key names for solKindKeys. tls is the
+// TLS state of the session the call was checked for (confirmSOL): a session that sol_connect
+// opened again meanwhile with another one refuses, so a secret never goes out without TLS after
+// a question that was decided for TLS (#216).
+func (s *server) solWrite(fav favorites.Favorite, tls bool, p []byte, kind solInputKind, keys []string) error {
 	return s.sol.use(fav, func(e *solEntry) error {
 		if !e.alive() {
 			return e.endedError()
+		}
+		if e.tls != tls {
+			return errSessionChanged("serial console", fav, e.tls)
 		}
 		_, err := e.client.send(p, kind, keys)
 		return err
@@ -315,7 +322,8 @@ func (s *server) solTypeText(_ context.Context, req *mcp.CallToolRequest, in sol
 	if err != nil {
 		return nil, solTypeOutput{}, err
 	}
-	if res, err := s.confirmSOL(req, fav, solTypePrompt(text, enters, in.Secret), in.Secret); res != nil || err != nil {
+	tls, res, err := s.confirmSOL(req, fav, "sol_type_text", in, solTypePrompt(text, enters, in.Secret), in.Secret)
+	if res != nil || err != nil {
 		return res, solTypeOutput{}, err
 	}
 	p := []byte(strings.ReplaceAll(text, "\n", "\r"))
@@ -323,7 +331,7 @@ func (s *server) solTypeText(_ context.Context, req *mcp.CallToolRequest, in sol
 	if in.Secret {
 		kind = solKindSecret
 	}
-	if err := s.solWrite(fav, p, kind, nil); err != nil {
+	if err := s.solWrite(fav, tls, p, kind, nil); err != nil {
 		return nil, solTypeOutput{}, err
 	}
 	return nil, solTypeOutput{Device: fav.DisplayName(), SentBytes: len(p), EnterPresses: enters}, nil
@@ -358,10 +366,11 @@ func (s *server) solSendKeys(_ context.Context, req *mcp.CallToolRequest, in sol
 	if err != nil {
 		return nil, sendKeysOutput{}, err
 	}
-	if res, err := s.confirmSOL(req, fav, "press "+list+" on the serial console", false); res != nil || err != nil {
+	tls, res, err := s.confirmSOL(req, fav, "sol_send_keys", in, "press "+list+" on the serial console", false)
+	if res != nil || err != nil {
 		return res, sendKeysOutput{}, err
 	}
-	if err := s.solWrite(fav, p, solKindKeys, names); err != nil {
+	if err := s.solWrite(fav, tls, p, solKindKeys, names); err != nil {
 		return nil, sendKeysOutput{}, err
 	}
 	return nil, sendKeysOutput{Device: fav.DisplayName(), Sent: len(names)}, nil

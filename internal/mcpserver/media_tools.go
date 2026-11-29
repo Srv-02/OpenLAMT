@@ -231,7 +231,7 @@ func (s *server) mediaMount(ctx context.Context, req *mcp.CallToolRequest, in me
 	if err := s.media.free(fav); err != nil {
 		return nil, mediaMountOutput{}, err
 	}
-	if res, err := s.confirmMount(req, fav, src, size, mountPrompt(src, in.Path, size, s.mayEnable(true))); res != nil || err != nil {
+	if res, err := s.confirmMount(req, fav, in, src, size, mountPrompt(src, in.Path, size, s.mayEnable(true))); res != nil || err != nil {
 		return res, mediaMountOutput{}, err
 	}
 	// The mount question, if any, said that IDE-R is turned on: the answer covers it.
@@ -302,13 +302,13 @@ func mountSourceState(src mediaSource, size int64) string {
 	return fmt.Sprintf("mount %s %d %d %s", mediaKind(src.folder), size, src.checked.ModTime().UnixNano(), src.path)
 }
 
-// confirmMount asks before media_mount, when the config wants it, and holds the answer to the
-// file or folder the question showed.
-func (s *server) confirmMount(req *mcp.CallToolRequest, fav favorites.Favorite, src mediaSource, size int64, what string) (*mcp.CallToolResult, error) {
+// confirmMount asks before media_mount with input in, when the config wants it, and holds the
+// answer to the call (callKey) and to the file or folder the question showed.
+func (s *server) confirmMount(req *mcp.CallToolRequest, fav favorites.Favorite, in mediaMountInput, src mediaSource, size int64, what string) (*mcp.CallToolResult, error) {
 	if !s.cfg.RequireClientConfirmation {
 		return nil, nil
 	}
-	state := mountSourceState(src, size)
+	state := callKey("media_mount", in) + "\x00" + mountSourceState(src, size)
 	res, err := s.confirmFor(req, fav, confirmMessage(what, fav), state,
 		"The file or folder, or the device, changed while the question was open, so the answer was for something else. "+
 			"Nothing was mounted; call media_mount again.")
@@ -438,11 +438,15 @@ func sameMount(e *mediaEntry, gen uint64) error {
 	return nil
 }
 
-// mountState is the request state of a confirmation about the mount numbered gen.
-func mountState(gen uint64) string { return fmt.Sprintf("mount %d", gen) }
+// mountState is the request state of a confirmation of the call of tool with input in about the
+// mount numbered gen: an answer for another tool, other arguments or another mount does not
+// match (#217).
+func mountState(tool string, in any, gen uint64) string {
+	return callKey(tool, in) + "\x00" + fmt.Sprintf("mount %d", gen)
+}
 
-// staleMount refuses an answer about another mount or device.
-const staleMount = "The mounted image or the device changed while the question was open, so the answer was for another image. " +
+// staleMount refuses an answer about another call, mount or device.
+const staleMount = "The mounted image, the arguments of the call or the device changed while the question was open, so the answer was for another call. " +
 	"Nothing was sent to the device; call the tool again."
 
 func (s *server) mediaBootNext(ctx context.Context, req *mcp.CallToolRequest, in mediaBootNextInput, rec *record) (*mcp.CallToolResult, mediaBootNextOutput, error) {
@@ -461,7 +465,7 @@ func (s *server) mediaBootNext(ctx context.Context, req *mcp.CallToolRequest, in
 	// Clearing takes nothing away the person has to agree to, like the app's check mark.
 	if in.Enabled {
 		what := fmt.Sprintf("set the device to boot from «%s» at its next start (no restart now)", visible(name))
-		if res, err := s.confirmFor(req, fav, confirmMessage(what, fav), mountState(gen), staleMount); res != nil || err != nil {
+		if res, err := s.confirmFor(req, fav, confirmMessage(what, fav), mountState("media_boot_next", in, gen), staleMount); res != nil || err != nil {
 			return res, mediaBootNextOutput{}, err
 		}
 	}
@@ -508,7 +512,7 @@ func (s *server) bootFromISO(ctx context.Context, req *mcp.CallToolRequest, in d
 	}
 	rec.action = name
 	what := fmt.Sprintf("restart and boot once from «%s» (a running device is reset; unsaved work is lost)", visible(name))
-	if res, err := s.confirmFor(req, fav, confirmMessage(what, fav), mountState(gen), staleMount); res != nil || err != nil {
+	if res, err := s.confirmFor(req, fav, confirmMessage(what, fav), mountState("boot_from_iso", in, gen), staleMount); res != nil || err != nil {
 		return res, bootOutput{}, err
 	}
 	var out bootOutput

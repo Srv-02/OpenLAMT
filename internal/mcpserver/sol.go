@@ -30,6 +30,7 @@ type solManager struct {
 	idle    time.Duration // 0: never
 	open    solOpener
 	now     func() time.Time // clock of the idle timeout; tests replace it
+	onUse   func()           // tests: called when a call comes to use, before it takes the entry's mu
 }
 
 // solEntry is the SOL session of one device.
@@ -162,6 +163,9 @@ func (m *solManager) use(fav favorites.Favorite, fn func(e *solEntry) error) err
 		return errShuttingDown
 	case e == nil:
 		return noSOLSession(fav)
+	}
+	if m.onUse != nil {
+		m.onUse()
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()

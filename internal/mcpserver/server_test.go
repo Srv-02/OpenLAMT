@@ -48,6 +48,9 @@ type harness struct {
 	devices map[string]*session.Fake
 	elicit  func(*mcp.ElicitRequest) (*mcp.ElicitResult, error) // nil: the client has no elicitation
 	logins  *fakeLogins                                         // the LoginStore the server gets
+	// manualAnswers: the client hands input requests back to the test instead of answering
+	// them (MultiRoundTrip off), so a test can send any answer with any request state.
+	manualAnswers bool
 	// loginStore, if set, is the LoginStore the server gets instead of logins.
 	loginStore session.LoginStore
 	logger     *slog.Logger // the server's stderr log; nil discards
@@ -166,6 +169,12 @@ func (h *harness) start() {
 	var opts *mcp.ClientOptions
 	if h.elicit != nil {
 		opts = &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, r *mcp.ElicitRequest) (*mcp.ElicitResult, error) { return h.elicit(r) }}
+	}
+	if h.manualAnswers {
+		if opts == nil {
+			t.Fatal("manualAnswers needs elicit: the client must announce elicitation")
+		}
+		opts.MultiRoundTrip = &mcp.MultiRoundTripOptions{Disabled: true}
 	}
 	c := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "v0"}, opts)
 	cs, err := c.Connect(ctx, ct, nil)

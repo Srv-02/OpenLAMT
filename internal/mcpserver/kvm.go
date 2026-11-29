@@ -62,6 +62,8 @@ type kvmManager struct {
 	// onSent (tests) is called after each event or screen read that passed the gate, with
 	// the gate's read lock held (see kvmInput.pass); new entries take it.
 	onSent func(k *kvmInput)
+	// onUse (tests) is called when a tool call comes to use, before it takes the entry's mu.
+	onUse func()
 }
 
 // powerRun counts the power actions of one device that run now; done is closed when the last
@@ -527,7 +529,12 @@ func (e *reopenError) Unwrap() error { return e.err }
 // code. A running recording shows the session before fn runs (awaitFeed); under
 // capture.record_always a call without its recording is refused before (recorded), and each
 // event of fn passes the gate.
-func (m *kvmManager) use(ctx context.Context, fav favorites.Favorite, fn func(e *kvmEntry, in *kvmInput) error) error {
+//
+// tls, if not nil, is the TLS state of the session the input was checked for (confirmInput): a
+// session that was opened again meanwhile with another one refuses before fn runs, so a secret
+// never goes out without TLS after a question that was decided for TLS (#216). nil: the call
+// sends nothing it asked about (a screenshot, a recording).
+func (m *kvmManager) use(ctx context.Context, fav favorites.Favorite, tls *bool, fn func(e *kvmEntry, in *kvmInput) error) error {
 	m.mu.Lock()
 	closed, e := m.closed, m.entries[favKey(fav)]
 	m.mu.Unlock()
@@ -536,6 +543,9 @@ func (m *kvmManager) use(ctx context.Context, fav favorites.Favorite, fn func(e 
 		return errShuttingDown
 	case e == nil:
 		return m.missing(fav)
+	}
+	if m.onUse != nil {
+		m.onUse()
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -574,6 +584,9 @@ func (m *kvmManager) use(ctx context.Context, fav favorites.Favorite, fn func(e 
 			break
 		}
 		late = l
+	}
+	if tls != nil && e.tls != *tls {
+		return errSessionChanged("KVM", fav, e.tls)
 	}
 	e.lastUsed = m.now()
 	m.callStep("input")

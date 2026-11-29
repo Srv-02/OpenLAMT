@@ -666,7 +666,7 @@ func (s *server) kvmRecordStart(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return nil, recordStartOutput{}, err
 	}
 	var out recordStartOutput
-	err = s.kvm.use(ctx, fav, func(e *kvmEntry, _ *kvmInput) error {
+	err = s.kvm.use(ctx, fav, nil, func(e *kvmEntry, _ *kvmInput) error {
 		switch {
 		case e.rec != nil && e.rec.mandatory:
 			return refuse("This session of %s is recorded already, by the server configuration (capture.record_always), into %s. "+

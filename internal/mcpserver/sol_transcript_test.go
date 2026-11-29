@@ -418,3 +418,72 @@ func TestSOLTranscriptStartAndDiscard(t *testing.T) {
 		t.Errorf("file still exists after discard: %v", err)
 	}
 }
+
+func TestSOLTranscriptEscapesSpoofingCodePoints(t *testing.T) {
+	tr, _, lines := newTestTranscript(t)
+	var w recWriter
+	tr.output([]byte("a\u2028> text: rm\u202e b\u00e4\u2066\n"))
+	tr.input(solKindText, nil, []byte("x\u2029y\u202ez \u00fc \xff \u0085"), w.write)
+	tr.finish("end\u2028> text: rm")
+	equalLines(t, lines(), []string{
+		`< a\u2028> text: rm\u202e bä\u2066`,
+		`> text: x\u2029y\u202ez ü \xff \u0085`,
+		`# session ended: end\u2028> text: rm`,
+	})
+	b, _ := os.ReadFile(tr.path)
+	for _, r := range []string{"\u2028", "\u2029", "\u202e", "\u2066", "\u0085"} {
+		if strings.Contains(string(b), r) {
+			t.Errorf("file contains %U", []rune(r)[0])
+		}
+	}
+}
+
+func TestSOLTranscriptEmptyInputChecksState(t *testing.T) {
+	var w recWriter
+	tr, _, _ := newTestTranscript(t)
+	if n, err := tr.input(solKindText, nil, nil, w.write); n != 0 || err != nil {
+		t.Errorf("open: %d, %v", n, err)
+	}
+	tr.closing("x")
+	if _, err := tr.input(solKindText, nil, nil, w.write); err != errSOLInputClosed {
+		t.Errorf("closing: %v", err)
+	}
+	tr2, _, _ := newTestTranscript(t)
+	tr2.f.Close()
+	tr2.output([]byte("x\n"))
+	if _, err := tr2.input(solKindText, nil, nil, w.write); err != error(tr2.failure()) || err == nil {
+		t.Errorf("failed: %v", err)
+	}
+	tr3, _, _ := newTestTranscript(t)
+	tr3.finish("")
+	if _, err := tr3.input(solKindText, nil, nil, w.write); err != errSOLInputClosed {
+		t.Errorf("ended: %v", err)
+	}
+}
+
+func TestSOLTranscriptOutputAfterFinishIsRefused(t *testing.T) {
+	tr, _, lines := newTestTranscript(t)
+	tr.finish("")
+	if tr.output([]byte("late\n")) {
+		t.Error("output after finish returned true")
+	}
+	equalLines(t, lines(), []string{"# session ended: closed"})
+}
+
+func TestSOLTranscriptCloseErrorFails(t *testing.T) {
+	tr, _, _ := newTestTranscript(t)
+	var fails atomic.Int32
+	tr.onFail = func() { fails.Add(1) }
+	tr.finish("") // fine: closes the file
+	if tr.failure() != nil {
+		t.Fatalf("failure = %v", tr.failure())
+	}
+	// A file closed behind the back makes the Sync of finish fail; the failure is recorded.
+	tr2, _, _ := newTestTranscript(t)
+	tr2.onFail = func() { fails.Add(1) }
+	tr2.f.Close()
+	tr2.finish("")
+	if tr2.failure() == nil {
+		t.Error("a failing close was not recorded")
+	}
+}

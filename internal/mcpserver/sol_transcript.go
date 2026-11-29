@@ -6,7 +6,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -97,14 +96,33 @@ func appendSOLRecord(buf []byte, at time.Time, marker byte, text string) []byte 
 	return append(buf, '\n')
 }
 
-// solNote makes text safe for a "#" record: no control characters, so no second record.
+// solSpoofRune reports the code points that can break a line or reorder text in a viewer: the
+// line and paragraph separators and the bidi overrides and isolates.
+func solSpoofRune(r rune) bool {
+	return r == '\u2028' || r == '\u2029' || (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069')
+}
+
+// solEscapeSpoof writes the code points of solSpoofRune as \uXXXX and keeps all else.
+func solEscapeSpoof(s string) string {
+	if !strings.ContainsFunc(s, solSpoofRune) {
+		return s
+	}
+	return strings.NewReplacer(
+		"\u2028", `\u2028`, "\u2029", `\u2029`,
+		"\u202a", `\u202a`, "\u202b", `\u202b`, "\u202c", `\u202c`, "\u202d", `\u202d`, "\u202e", `\u202e`,
+		"\u2066", `\u2066`, "\u2067", `\u2067`, "\u2068", `\u2068`, "\u2069", `\u2069`,
+	).Replace(s)
+}
+
+// solNote makes text safe for a "#" record: no control characters, so no second record, and
+// no code point of solSpoofRune.
 func solNote(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || r == ' ' || r == ' ' {
+	return solEscapeSpoof(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
 			return ' '
 		}
 		return r
-	}, s)
+	}, s))
 }
 
 // write writes b once. The first error is kept and starts onFail. mu is held.
@@ -115,14 +133,9 @@ func (t *solTranscript) write(b []byte) bool {
 	if len(b) == 0 {
 		return true
 	}
-	if _, err := t.f.Write(b); err != nil {
-		t.err = &solTranscriptError{path: t.path, err: err}
-		if t.onFail != nil {
-			go t.onFail()
-		}
-		return false
-	}
-	return true
+	_, err := t.f.Write(b)
+	t.fail(err)
+	return t.err == nil
 }
 
 // takeText feeds console text into the line state and appends the records that end or fill up.
@@ -142,7 +155,7 @@ func (t *solTranscript) takeText(buf []byte, text string, at time.Time) []byte {
 				for cut > 0 && !utf8.RuneStart(t.line[cut]) {
 					cut--
 				}
-				buf = appendSOLRecord(buf, t.lineAt, '<', string(t.line[:cut]))
+				buf = appendSOLRecord(buf, t.lineAt, '<', solEscapeSpoof(string(t.line[:cut])))
 				t.line = append(t.line[:0], t.line[cut:]...)
 				t.lineAt = at
 				t.flushed = true
@@ -157,7 +170,7 @@ func (t *solTranscript) takeText(buf []byte, text string, at time.Time) []byte {
 			if len(t.line) == 0 {
 				t.lineAt = at
 			}
-			buf = appendSOLRecord(buf, t.lineAt, '<', string(t.line))
+			buf = appendSOLRecord(buf, t.lineAt, '<', solEscapeSpoof(string(t.line)))
 		}
 		t.line, t.flushed = t.line[:0], false
 	}
@@ -170,7 +183,7 @@ func (t *solTranscript) flushPartial(buf []byte) []byte {
 	if len(t.line) == 0 {
 		return buf
 	}
-	buf = appendSOLRecord(buf, t.lineAt, '<', string(t.line))
+	buf = appendSOLRecord(buf, t.lineAt, '<', solEscapeSpoof(string(t.line)))
 	t.line, t.flushed = t.line[:0], true
 	t.timer.Stop()
 	return buf
@@ -195,7 +208,7 @@ func (t *solTranscript) output(p []byte) bool {
 		return false
 	}
 	if t.ended {
-		return true
+		return false // the file is closed: the agent must not read what it does not hold
 	}
 	t.pend = append(t.pend, p...)
 	text, used, _ := consoleText(t.pend, len(t.pend), false)
@@ -203,23 +216,30 @@ func (t *solTranscript) output(p []byte) bool {
 	return t.write(t.takeText(nil, text, t.now())) && t.err == nil
 }
 
-// solInputText is the text of a "text:" record: CR and LF as a symbol, tab kept, every other
-// byte outside printable ASCII as \xNN.
+// solInputText is the text of a "text:" record: CR and LF as a symbol, tab kept, C0 and C1
+// controls, DEL and invalid UTF-8 as \xNN (C1 as \u00NN), the code points of solSpoofRune as
+// \uXXXX; other printable UTF-8 stays.
 func solInputText(p []byte) string {
 	var b strings.Builder
-	for _, c := range p {
+	for i := 0; i < len(p); {
+		r, size := utf8.DecodeRune(p[i:])
 		switch {
-		case c == '\r' || c == '\n':
+		case r == utf8.RuneError && size <= 1:
+			fmt.Fprintf(&b, `\x%02x`, p[i])
+		case r == '\r' || r == '\n':
 			b.WriteString("⏎")
-		case c == '\t' || (c >= 0x20 && c < 0x7f):
-			b.WriteByte(c)
+		case r == '\t':
+			b.WriteByte('\t')
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case r >= 0x80 && r <= 0x9f:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		case solSpoofRune(r):
+			fmt.Fprintf(&b, `\u%04x`, r)
 		default:
-			b.WriteString(`\x`)
-			if c < 0x10 {
-				b.WriteByte('0')
-			}
-			b.WriteString(strconv.FormatUint(uint64(c), 16))
+			b.WriteRune(r)
 		}
+		i += size
 	}
 	return b.String()
 }
@@ -230,6 +250,17 @@ func solInputText(p []byte) string {
 func (t *solTranscript) input(kind solInputKind, keys []string, p []byte, write func([]byte) (int, error)) (int, error) {
 	sent, recorded := 0, false
 	var stop error
+	if len(p) == 0 { // nothing to send, but a failed or closed transcript still refuses
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.err != nil {
+			return 0, t.err
+		}
+		if t.inputOff || t.ended {
+			return 0, errSOLInputClosed
+		}
+		return 0, nil
+	}
 	for sent < len(p) && stop == nil {
 		chunk := p[sent:min(sent+solGateChunk, len(p))]
 		t.mu.Lock()
@@ -313,31 +344,39 @@ func (t *solTranscript) finish(reason string) {
 	}
 	t.ended = true
 	t.timer.Stop()
-	defer func() { _ = t.f.Close() }()
-	if t.err != nil {
+	if t.err == nil {
+		now := t.now()
+		text, _, _ := consoleText(t.pend, len(t.pend), true)
+		t.pend = nil
+		buf := t.takeText(nil, text, now)
+		buf = t.flushPartial(buf)
+		why := t.why
+		if why == "" {
+			why = reason
+		}
+		why = strings.TrimSuffix(solNote(why), ".")
+		if why == "" {
+			why = "closed"
+		}
+		buf = appendSOLRecord(buf, now, '#', "session ended: "+why)
+		if t.write(buf) {
+			t.fail(t.f.Sync())
+		}
+	}
+	err := t.f.Close()
+	if t.err == nil {
+		t.fail(err)
+	}
+}
+
+// fail records err as the first write error and starts onFail. mu is held.
+func (t *solTranscript) fail(err error) {
+	if err == nil || t.err != nil {
 		return
 	}
-	now := t.now()
-	text, _, _ := consoleText(t.pend, len(t.pend), true)
-	t.pend = nil
-	buf := t.takeText(nil, text, now)
-	buf = t.flushPartial(buf)
-	why := t.why
-	if why == "" {
-		why = reason
-	}
-	why = strings.TrimSuffix(solNote(why), ".")
-	if why == "" {
-		why = "closed"
-	}
-	buf = appendSOLRecord(buf, now, '#', "session ended: "+why)
-	if t.write(buf) {
-		if err := t.f.Sync(); err != nil && t.err == nil {
-			t.err = &solTranscriptError{path: t.path, err: err}
-			if t.onFail != nil {
-				go t.onFail()
-			}
-		}
+	t.err = &solTranscriptError{path: t.path, err: err}
+	if t.onFail != nil {
+		go t.onFail()
 	}
 }
 

@@ -234,6 +234,13 @@ func TestSecretTextNeedsTheConfirmedSession(t *testing.T) {
 		if ev := keyEvents(srv); len(ev) != 0 {
 			t.Fatalf("typed over the session without TLS: %v", ev)
 		}
+		// The call again: the question is decided for the session as it is now (without TLS),
+		// so the secret asks first; a text that is not secret goes out.
+		h.mustFail("kvm_type_text", secret, "cannot ask for confirmation")
+		h.mustOK("kvm_type_text", dev("NUC", "text", "ls"))
+		if ev := keyEvents(srv); len(ev) == 0 {
+			t.Fatal("the retry typed nothing")
+		}
 	})
 	t.Run("sol_type_text", func(t *testing.T) {
 		h := newHarness(t)

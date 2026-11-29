@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -293,7 +292,7 @@ func (s *server) kvmConnect(ctx context.Context, req *mcp.CallToolRequest, in kv
 		}
 		w, h := e.client.Size()
 		out = kvmConnectOutput{Device: fav.DisplayName(), AlreadyOpen: already, ScreenWidth: w, ScreenHeight: h,
-			Quality: e.client.Quality().String(), IdleTimeoutSeconds: int(s.cfg.KVMIdleTimeout / time.Second), Warnings: slices.Clone(e.warnings)}
+			Quality: e.client.Quality().String(), IdleTimeoutSeconds: int(s.cfg.KVMIdleTimeout / time.Second), Warnings: openWarnings(e.warnings, e.tls, fav, "kvm")}
 		if r := e.rec; r != nil && r.mandatory {
 			out.Recording = r.current().Path()
 			out.Warnings = append(out.Warnings, "This KVM session is recorded by the server configuration (capture.record_always) into "+out.Recording+

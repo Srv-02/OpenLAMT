@@ -82,6 +82,7 @@
   <li>Ein TLS-Gerät funktioniert erst, wenn eine Person seinem Zertifikat vertraut hat: in der App, mit <code>openlamt-mcp trust</code> im Terminal oder in der Rückfrage von <code>add_favorite</code> (mit <code>certificates.pin_file</code> zählen nur die letzten beiden, siehe <a href="#pin-file">Linux ohne Schlüsselbund</a>). Der MCP-Server vertraut nie von sich aus einem Zertifikat.</li>
   <li><code>list_devices</code> zeigt je Favorit, ob ein Passwort gefunden wird (<code>password_found</code>, <code>password_source</code>) und ob seinem Zertifikat vertraut wird (<code>certificate_pinned</code>). So kann dir der Agent sagen, was fehlt. Es kontaktiert kein Gerät.</li>
   <li>Geräte ohne TLS funktionieren, mit einer Warnung in jeder Antwort.</li>
+  <li>Eine KVM-Sitzung oder Sitzung der seriellen Konsole behält die TLS-Einstellung, mit der sie geöffnet wurde. Schaltest du TLS in der App ein oder aus, während die Sitzung läuft, melden <code>kvm_connect</code> und <code>sol_connect</code> das; der Agent verbindet neu mit <code>kvm_disconnect</code> und <code>kvm_connect</code> (oder <code>sol_disconnect</code> und <code>sol_connect</code>).</li>
   <li>Verlangt ein Gerät eine <a href="amt-settings.html#user-consent">Benutzerzustimmung</a>, muss der Agent eine Person am Gerät nach dem sechsstelligen Code auf dessen Bildschirm fragen und ihn als <code>consent_code</code> übergeben (<code>boot_to_bios</code>, <code>kvm_connect</code>, <code>sol_connect</code>, <code>media_mount</code>).</li>
 </ul>
 </div>

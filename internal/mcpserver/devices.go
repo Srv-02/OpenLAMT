@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Srv-02/openlamt/internal/amt"
@@ -45,6 +46,27 @@ func (s *server) keychainError(err error) error {
 
 const noTLSWarning = "The connection to this device is not encrypted (TLS is off in the favorite): " +
 	"AMT traffic, including the screen and keystrokes of later KVM sessions, can be read on the network."
+
+// openWarnings are the warnings of an open KVM or SOL session (tool "kvm" or "sol") for a
+// connect call that found it open: the session keeps the TLS state it was opened with (tls), so
+// a favorite whose TLS setting changed since then gets a warning instead of the stale reason (#226).
+func openWarnings(warnings []string, tls bool, fav favorites.Favorite, tool string) []string {
+	warnings = slices.Clone(warnings)
+	switch {
+	case fav.UseTLS && !tls:
+		w := "The favorite now uses TLS, but this session was opened without TLS and stays unencrypted: its AMT traffic can be read on the network. " +
+			"Call " + tool + "_disconnect and " + tool + "_connect to reconnect with TLS."
+		if i := slices.Index(warnings, noTLSWarning); i >= 0 {
+			warnings[i] = w
+		} else {
+			warnings = append(warnings, w)
+		}
+	case !fav.UseTLS && tls:
+		warnings = append(warnings, "The favorite no longer uses TLS. This session was opened with TLS and stays encrypted until it ends; "+
+			"the next one (after "+tool+"_disconnect, the idle timeout or a drop) opens without TLS.")
+	}
+	return warnings
+}
 
 // lookup finds the allowed favorite named name (its display name in the app).
 func (s *server) lookup(name string) (favorites.Favorite, error) {

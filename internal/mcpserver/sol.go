@@ -308,7 +308,8 @@ func (b *solBuffer) finish(err error) {
 
 // pump copies the output of c into b until the session ends, then records why and closes done.
 // The transcript of c gets the output first; b gets only what the transcript took, so the agent
-// never reads output that is not in the transcript. At the end the pump finishes the transcript.
+// never reads output that is not in the transcript or its pending line (a prompt without line
+// end stays in memory for up to 2 s). At the end the pump finishes the transcript.
 func (b *solBuffer) pump(c *solConn, done chan struct{}) {
 	defer close(done)
 	p := make([]byte, 32<<10)

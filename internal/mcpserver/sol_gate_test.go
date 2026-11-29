@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -695,29 +696,66 @@ func solGateViolations(fset *token.FileSet, files []*ast.File, pkg *types.Packag
 	return out
 }
 
-// solExports maps the import paths the module's packages need to their export data, from the go
-// command: the type check of the real package then reads compiled packages, not their source.
-var solExports = sync.OnceValues(func() (map[string]string, error) {
+// solList is what one go command call reports: the export data of the packages the package under
+// test needs, and the files of that package for the current build context.
+type solList struct {
+	exports map[string]string
+	files   []string
+}
+
+var (
+	solListMu   sync.Mutex
+	solListDone *solList
+)
+
+// solGoList asks the go command for export data (the type check of the real package then reads
+// compiled packages, not their source) and for the package's GoFiles, which honour build
+// constraints. internal/redir is listed explicitly: snippet R1 imports it, even if the package
+// ever stops depending on it. The call ends with the test deadline, so a hang fails with a message.
+func solGoList(t *testing.T) (*solList, error) {
+	solListMu.Lock()
+	defer solListMu.Unlock()
+	if solListDone != nil {
+		return solListDone, nil
+	}
 	gocmd := "go"
 	if root := os.Getenv("GOROOT"); root != "" {
 		gocmd = filepath.Join(root, "bin", "go")
 	}
-	out, err := exec.Command(gocmd, "list", "-export", "-deps", "-f", "{{.ImportPath}}={{.Export}}", ".").Output()
+	limit := 5 * time.Minute
+	if d, ok := t.Deadline(); ok {
+		limit = time.Until(d)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, gocmd, "list", "-export", "-deps",
+		"-f", "{{.ImportPath}}={{.Export}}{{if not .DepOnly}}\t{{join .GoFiles \",\"}}{{end}}", ".", solRedirPath)
+	out, err := cmd.Output()
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("go list -export did not finish within %v: %w", limit, ctx.Err())
+		}
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			return nil, fmt.Errorf("go list -export: %w: %s", err, ee.Stderr)
 		}
 		return nil, fmt.Errorf("go list -export: %w", err)
 	}
-	m := map[string]string{}
-	for l := range strings.Lines(string(out)) {
-		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok && v != "" {
-			m[k] = v
+	l := &solList{exports: map[string]string{}}
+	for line := range strings.Lines(string(out)) {
+		line = strings.TrimRight(line, "\r\n")
+		line, files, hasFiles := strings.Cut(line, "\t")
+		if k, v, ok := strings.Cut(line, "="); ok && v != "" {
+			l.exports[k] = v
+		}
+		// only the first listed package without DepOnly is the package under test
+		if hasFiles && l.files == nil && strings.HasPrefix(line, "github.com/Srv-02/openlamt/internal/mcpserver=") {
+			l.files = strings.Split(files, ",")
 		}
 	}
-	return m, nil
-})
+	solListDone = l
+	return l, nil
+}
 
 // solImporter imports compiled packages; fake, if set, takes the place of package sol.
 type solImporter struct {
@@ -734,10 +772,11 @@ func (i solImporter) Import(path string) (*types.Package, error) {
 
 func newSOLImporter(t *testing.T, fset *token.FileSet) solImporter {
 	t.Helper()
-	exports, err := solExports()
+	list, err := solGoList(t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	exports := list.exports
 	return solImporter{gc: importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
 		p, ok := exports[path]
 		if !ok {
@@ -764,9 +803,13 @@ func checkSOLPackage(t *testing.T, fset *token.FileSet, files []*ast.File, imp t
 // sol_gate.go, and only solConn.send writes to it.
 func TestSOLInputOnlyThroughTheGate(t *testing.T) {
 	start := time.Now()
-	names, err := filepath.Glob("*.go")
+	list, err := solGoList(t)
 	if err != nil {
 		t.Fatal(err)
+	}
+	names := list.files
+	if len(names) == 0 {
+		t.Fatal("go list reports no files for the package")
 	}
 	fset := token.NewFileSet()
 	var files []*ast.File

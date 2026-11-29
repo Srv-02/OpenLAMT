@@ -1,10 +1,16 @@
 package mcpserver
 
 import (
+	"bytes"
+	"context"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Srv-02/openlamt/internal/amt"
+	"github.com/Srv-02/openlamt/internal/favorites"
 	"github.com/Srv-02/openlamt/internal/redir"
 	"github.com/Srv-02/openlamt/internal/session"
 	"github.com/Srv-02/openlamt/internal/sol/soltest"
@@ -67,7 +74,12 @@ func awaitOutput(t *testing.T, h *harness, n int64) {
 // collectPeer owns the reading side of p from now on: it collects the data of every
 // DATA_TO_HOST message, answers END_SOL like answerEnd and, when the connection ends, sends all
 // collected bytes on the channel. It never calls t.Fatal.
-func collectPeer(p *soltest.Peer) <-chan []byte {
+func collectPeer(p *soltest.Peer) <-chan []byte { return collectPeerLocked(p, new(sync.Mutex), nil) }
+
+// collectPeerLocked is collectPeer for a peer that other goroutines write to as well: its
+// answer to END_SOL (and the sequence number of p) is written under mu, which those writers
+// hold too. onData, if not nil, gets the data of each DATA_TO_HOST message as it arrives.
+func collectPeerLocked(p *soltest.Peer, mu *sync.Mutex, onData func([]byte)) <-chan []byte {
 	got := make(chan []byte, 1)
 	go func() {
 		var all []byte
@@ -79,8 +91,13 @@ func collectPeer(p *soltest.Peer) <-chan []byte {
 			switch m.Cmd {
 			case 0x28:
 				all = append(all, m.Data()...)
+				if onData != nil {
+					onData(m.Data())
+				}
 			case 0x22:
+				mu.Lock()
 				_, _ = p.Conn().Write(p.Message(0x23, nil))
+				mu.Unlock()
 			}
 		}
 		got <- all
@@ -545,9 +562,18 @@ func TestSOLTranscriptWriteErrorClosesSession(t *testing.T) {
 		default:
 		}
 		d.accept()
-		again := h.mustOK("sol_connect", dev("NUC"))
-		if again["already_open"] != false || again["transcript"] == first {
-			t.Fatalf("%v", again)
+		// Bounded: a sol_connect that waited for the held-back onFail would hang; the deferred
+		// free releases it after the t.Fatal.
+		ch := h.callAsync("sol_connect", dev("NUC"))
+		var r callResult
+		select {
+		case r = <-ch:
+		case <-time.After(3 * time.Second):
+			t.Fatal("sol_connect waits for the failed client")
+		}
+		again := r.out
+		if r.err != nil || r.isError || again["already_open"] != false || again["transcript"] == first {
+			t.Fatalf("%v %v: %s %v", r.err, r.isError, r.text, again)
 		}
 		select {
 		case <-c.Done():
@@ -620,4 +646,253 @@ func TestSOLEndedErrorWithoutClient(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	e.shut("x")
+}
+
+// TestSOLTypeTextWhileDisconnecting: sol_type_text and sol_disconnect at the same time. Both
+// hold the entry's lock, so the text goes out whole before the end, or the call finds no session
+// and sends nothing; whatever reached the device is in the transcript, which ends with the note
+// of sol_disconnect (#210).
+func TestSOLTypeTextWhileDisconnecting(t *testing.T) {
+	const rounds = 50
+	h, d, _ := solAlwaysHarness(t)
+	typed := 0
+	for i := range rounds {
+		d.accept()
+		path, _ := h.mustOK("sol_connect", dev("NUC"))["transcript"].(string)
+		got := collectPeer(d.peer()) // answers END_SOL: no disconnect waits for the close timeout
+		prefix := fmt.Sprintf("round-%02d-", i)
+		token := prefix + strings.Repeat("x", 2500-len(prefix)) // three DATA_TO_HOST messages
+		// The typing call checks the session twice (confirmSOL, then the send): a staggered
+		// start of the disconnect lets both orders happen.
+		typing := h.callAsync("sol_type_text", dev("NUC", "text", token))
+		time.Sleep(time.Duration(i%10) * 100 * time.Microsecond)
+		closing := h.callAsync("sol_disconnect", dev("NUC"))
+		tr, dr := h.await(typing), h.await(closing)
+		if dr.isError {
+			t.Fatalf("round %d: sol_disconnect: %s", i, dr.text)
+		}
+		if tr.isError && !strings.Contains(tr.text, "call sol_connect first") {
+			t.Fatalf("round %d: sol_type_text: %s", i, tr.text)
+		}
+		var b []byte
+		select {
+		case b = <-got:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("round %d: the device connection did not end", i)
+		}
+		lines := transcriptLines(t, path)
+		var inputs []string
+		for _, l := range lines {
+			if strings.HasPrefix(l, "> ") {
+				inputs = append(inputs, l)
+			}
+		}
+		if lines[len(lines)-1] != "# session ended: sol_disconnect" {
+			t.Fatalf("round %d: transcript ends with %q", i, lines[len(lines)-1])
+		}
+		if tr.isError {
+			if len(b) != 0 || len(inputs) != 0 {
+				t.Fatalf("round %d: refused, but the device got %d bytes and the transcript has %d input records", i, len(b), len(inputs))
+			}
+			continue
+		}
+		typed++
+		if string(b) != token || len(inputs) != 1 || inputs[0] != "> text: "+token {
+			t.Fatalf("round %d: the device got %d bytes of %d, input records %d", i, len(b), len(token), len(inputs))
+		}
+	}
+	t.Logf("%d of %d texts went out before the disconnect, the others were refused", typed, rounds)
+}
+
+// TestSOLTranscriptChaosSendsNothingUnrecorded: sol_connect and sol_disconnect in a loop, typing,
+// keys, device output and transcripts that fail, all at once (like
+// TestRecordAlwaysChaosSendsNothingUnrecorded for KVM). Every text that reached a device is in a
+// "> text:" record of a transcript, every Enter press in a "> keys:" record, and every
+// transcript that did not fail ends with its end note (#210).
+func TestSOLTranscriptChaosSendsNothingUnrecorded(t *testing.T) {
+	run := 2 * time.Second
+	if testing.Short() {
+		run = 300 * time.Millisecond
+	}
+	h, d, dir := solAlwaysHarness(t)
+
+	// Every session the server opens, in order. Only this slice hands a *solConn to the test:
+	// no goroutine reads the entry's client, which connect sets.
+	var (
+		mu    sync.Mutex
+		conns []*solConn
+	)
+	open := h.srv.s.sol.open
+	h.srv.s.sol.open = func(ctx context.Context, fav favorites.Favorite, code consentCode, agreed bool) (*solConn, []string, error) {
+		c, w, err := open(ctx, fav, code, agreed)
+		if err == nil {
+			mu.Lock()
+			conns = append(conns, c)
+			mu.Unlock()
+		}
+		return c, w, err
+	}
+
+	// The device side of the current session; writes to it go under its lock.
+	type livePeer struct {
+		p  *soltest.Peer
+		mu *sync.Mutex
+	}
+	var (
+		peerMu sync.Mutex
+		peer   livePeer
+		tokens atomic.Int64 // typed texts that reached a device so far
+	)
+	countTokens := func(b []byte) { tokens.Add(int64(bytes.Count(b, []byte("cmd-")))) }
+
+	// try runs a tool and ignores refusals; it never calls t.Fatal.
+	try := func(name string, args map[string]any) {
+		_, _ = h.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	seed := uint64(0)
+	worker := func(f func(rng *rand.Rand)) {
+		seed++
+		rng := rand.New(rand.NewPCG(210, seed))
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				f(rng)
+			}
+		})
+	}
+	pause := func(rng *rand.Rand, ms int) { time.Sleep(time.Duration(rng.IntN(ms)) * time.Millisecond) }
+	for g := range 2 {
+		n := 0
+		worker(func(rng *rand.Rand) {
+			n++
+			try("sol_type_text", dev("NUC", "text", fmt.Sprintf("cmd-%d-%d", g, n)))
+			pause(rng, 5)
+		})
+	}
+	worker(func(rng *rand.Rand) {
+		try("sol_send_keys", dev("NUC", "keys", []string{"Enter"}))
+		pause(rng, 5)
+	})
+	lineNo := 0
+	worker(func(rng *rand.Rand) { // the device prints
+		pause(rng, 10)
+		peerMu.Lock()
+		lp := peer
+		peerMu.Unlock()
+		if lp.p == nil {
+			return
+		}
+		lineNo++
+		lp.mu.Lock()
+		_ = lp.p.Conn().SetWriteDeadline(time.Now().Add(5 * time.Second))
+		_, _ = lp.p.Conn().Write(lp.p.DataMsg(fmt.Appendf(nil, "line %d\r\n", lineNo))) // a closed peer fails: fine
+		lp.mu.Unlock()
+	})
+	worker(func(rng *rand.Rand) { // the transcript of the newest session fails now and then
+		pause(rng, 200)
+		mu.Lock()
+		if len(conns) > 0 {
+			_ = conns[len(conns)-1].solLog.f.Close() // f is never reassigned
+		}
+		mu.Unlock()
+	})
+
+	// This goroutine connects and disconnects. It goes on after run until a text reached a
+	// device, for at most ten times run.
+	rng := rand.New(rand.NewPCG(210, 0))
+	var gots []<-chan []byte
+	start := time.Now()
+	for time.Since(start) < run || tokens.Load() == 0 && time.Since(start) < 10*run {
+		d.accept()
+		if out := h.mustOK("sol_connect", dev("NUC")); out["already_open"] != false {
+			t.Fatalf("sol_connect %v", out)
+		}
+		lp := livePeer{p: d.peer(), mu: new(sync.Mutex)}
+		gots = append(gots, collectPeerLocked(lp.p, lp.mu, countTokens))
+		peerMu.Lock()
+		peer = lp
+		peerMu.Unlock()
+		pause(rng, 50)
+		h.mustOK("sol_disconnect", dev("NUC"))
+	}
+	close(stop)
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		buf := make([]byte, 1<<20)
+		t.Fatalf("the calls did not return\n%s", buf[:runtime.Stack(buf, true)])
+	}
+	h.srv.Close()
+
+	var all []byte
+	for _, got := range gots {
+		select {
+		case b := <-got:
+			all = append(all, b...)
+		case <-time.After(10 * time.Second):
+			t.Fatal("a device connection did not end")
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	byPath := map[string]*solConn{}
+	for _, c := range conns {
+		byPath[c.transcript()] = c
+	}
+	files := logFiles(t, dir)
+	if len(files) != len(conns) || len(conns) != len(gots) {
+		t.Fatalf("%d files, %d sessions opened, %d device connections", len(files), len(conns), len(gots))
+	}
+	texts, enters, failed := map[string]bool{}, 0, 0
+	for _, f := range files {
+		c := byPath[f]
+		if c == nil {
+			t.Fatalf("file %s belongs to no session", f)
+		}
+		if !transcriptEnded(c.solLog) {
+			t.Fatalf("transcript %s did not end", f)
+		}
+		lines := transcriptLines(t, f)
+		for _, l := range lines {
+			if s, ok := strings.CutPrefix(l, "> text: "); ok {
+				texts[s] = true
+			}
+			if l == "> keys: Enter" {
+				enters++
+			}
+		}
+		if c.failure() != nil {
+			failed++
+			continue
+		}
+		if last := lines[len(lines)-1]; !strings.HasPrefix(last, "# session ended: ") {
+			t.Fatalf("transcript %s ends with %q", f, last)
+		}
+	}
+	sent := regexp.MustCompile(`cmd-\d+-\d+`).FindAll(all, -1)
+	var unrecorded []string
+	for _, tok := range sent {
+		if !texts[string(tok)] {
+			unrecorded = append(unrecorded, string(tok))
+		}
+	}
+	if len(unrecorded) > 0 {
+		t.Fatalf("%d of %d texts reached a device without a transcript record, e.g. %q", len(unrecorded), len(sent), unrecorded[0])
+	}
+	if n := bytes.Count(all, []byte("\r")); n > enters {
+		t.Fatalf("%d Enter presses reached a device, %d are in a transcript", n, enters)
+	}
+	if len(sent) == 0 {
+		t.Fatalf("no text reached a device in %v", time.Since(start).Round(time.Millisecond))
+	}
+	t.Logf("%d sessions (%d transcripts failed): %d texts and %d Enter presses reached a device, all recorded",
+		len(conns), failed, len(sent), bytes.Count(all, []byte("\r")))
 }

@@ -418,6 +418,9 @@ func TestTypeClipboardDisconnectWaitsForSenderBeforeClosing(t *testing.T) {
 	}
 	recv(t, h.done)
 	recv(t, h.changed) // kvmEnded
+	// The kvmtest server records messages on its own goroutine: wait until the last key-up
+	// is recorded. A Space that was never sent fails the wait.
+	waitFor(t, func() bool { return h.count(typing.KeySpace, false) > 0 })
 	for _, sym := range []uint32{'`', typing.KeySpace} {
 		if d, u := h.count(sym, true), h.count(sym, false); d != u || d == 0 {
 			t.Fatalf("keysym %#x: %d down, %d up", sym, d, u)

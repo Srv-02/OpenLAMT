@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -29,17 +28,17 @@ type consoleHarness struct {
 	conChanged chan struct{} // onConsoleChanged: question shown or closed, session opened or ended
 	reads      chan struct{} // every Read call of the terminal loop (readSignal)
 	accepted   []*soltest.Peer
-	gate       *sync.Mutex    // see sync
 	termOut    io.WriteCloser // the terminal's input of the last session; set before its first read
 }
 
 // readSignal reports every Read of the terminal loop on reads before it reads: the first one
 // comes after RunWithConnection has wired the terminal's input, a later one after the output of
-// the previous one has been handled. After each read it passes gate (see consoleHarness.sync).
+// the previous one has been handled. No further ordering between the test and the terminal loop
+// is needed: fyne-io/terminal hands every TextGrid write, cursor move, scroll, clear and bell to
+// fyne.Do, and its own goroutine only parses into terminal state the tests never read.
 type readSignal struct {
 	r     io.Reader
 	reads chan struct{}
-	gate  *sync.Mutex
 }
 
 func (s readSignal) Read(p []byte) (int, error) {
@@ -47,20 +46,7 @@ func (s readSignal) Read(p []byte) (int, error) {
 	case s.reads <- struct{}{}:
 	default:
 	}
-	n, err := s.r.Read(p)
-	s.gate.Lock()
-	s.gate.Unlock()
-	return n, err
-}
-
-// sync orders what the test goroutine did so far before what the terminal loop does after its
-// next read. fyne-io/terminal reads and parses the device output on its own goroutine, outside
-// fyne.Do, and hands only its TextGrid changes to fyne.Do, so the callback queue does not order
-// that goroutine after the test. With sync the race detector sees that a device message the
-// test sends (through the kernel) comes after the test's own reads of the window state.
-func (h *consoleHarness) sync() {
-	h.gate.Lock()
-	h.gate.Unlock()
+	return s.r.Read(p)
 }
 
 func newConsoleDevice(t *testing.T, solOn bool) *consoleHarness {
@@ -68,13 +54,13 @@ func newConsoleDevice(t *testing.T, solOn bool) *consoleHarness {
 	dev := &sessionFake{}
 	dev.Cfg.Settings.Features.SOL = solOn
 	h := &consoleHarness{kvmHarness: newKVMDevice(t, dev, kvmtest.Options{}),
-		peers: make(chan *soltest.Peer, 4), conChanged: make(chan struct{}, 16), reads: make(chan struct{}, 64), gate: &sync.Mutex{}}
+		peers: make(chan *soltest.Peer, 4), conChanged: make(chan struct{}, 16), reads: make(chan struct{}, 64)}
 	h.sol = soltest.Start(t, soltest.Options{Username: "admin", Password: "pw"})
 	dev.SOL.Addr, dev.SOL.User, dev.SOL.Password = h.sol.Addr, "admin", "pw"
 	h.d.con.onChanged = func() { hook(t, h.conChanged, struct{}{}) }
 	h.d.con.run = func(term *terminal.Terminal, c *sol.Client, out io.WriteCloser) error {
 		h.termOut = out
-		return term.RunWithConnection(out, readSignal{c, h.reads, h.gate})
+		return term.RunWithConnection(out, readSignal{c, h.reads})
 	}
 	// Runs before the cleanups of the window and the servers: close the window and wait until
 	// the console and KVM sessions it ends have reported, so no session goroutine touches the
@@ -173,7 +159,6 @@ func TestConsoleOpensWhenSOLIsOn(t *testing.T) {
 	}
 
 	// Output of the host lands in the terminal; the device ends the session: the message says so.
-	h.sync()
 	p.Data(t, []byte("\x1b[1mserver login:\x1b[0m "))
 	p.EndReply(t)
 	h.waitEnded(t)
@@ -199,7 +184,6 @@ func TestConsoleOpensWhenSOLIsOn(t *testing.T) {
 		t.Fatalf("reconnect: client %v, new terminal %v, calls %d", h.d.con.client != nil, h.d.con.term != old, h.dev.SOL.Calls())
 	}
 	recv(t, h.reads)
-	h.sync()
 	h.peer(t).Disconnect() // a lost connection is an error
 	h.waitEnded(t)
 	if err := take(t, h.errs); err == nil || errors.Is(err, sol.ErrClosedByDevice) || h.d.consoleLine.Visible() {
@@ -259,7 +243,6 @@ func TestConsoleConsentAndOpenErrors(t *testing.T) {
 		t.Fatal("not connected after consent")
 	}
 	recv(t, h.reads)
-	h.sync()
 	h.peer(t).EndReply(t)
 	h.waitEnded(t)
 	if err := take(t, h.errs); !errors.Is(err, sol.ErrClosedByDevice) { // the device ended the session: reported
@@ -343,7 +326,6 @@ func TestConsoleTypeClipboardFollowsTheSession(t *testing.T) {
 		t.Fatal("KVM view without a KVM session: Type Clipboard must be disabled")
 	}
 	h.d.viewSwitch.Tap(viewConsole)
-	h.sync()
 	p.EndReply(t)
 	h.waitEnded(t)
 	if !h.d.clipBtn.Disabled() || !h.d.barClip.Disabled() {
@@ -494,7 +476,7 @@ func TestConsolePanicKeepsTheAppRunning(t *testing.T) {
 	// The window keeps working: a new session opens.
 	h.d.con.run = func(term *terminal.Terminal, c *sol.Client, out io.WriteCloser) error {
 		h.termOut = out
-		return term.RunWithConnection(out, readSignal{c, h.reads, h.gate})
+		return term.RunWithConnection(out, readSignal{c, h.reads})
 	}
 	h.accept(t)
 	h.d.viewSwitch.Tap(viewConsole)
@@ -568,7 +550,6 @@ func TestConsoleFullScreen(t *testing.T) {
 	}
 
 	test.Tap(h.d.fullBtn)
-	h.sync()
 	p.EndReply(t) // the device ends the session: full screen ends with it
 	h.waitEnded(t)
 	if h.d.win.FullScreen() || h.d.win.Content() != h.d.content || !h.d.consoleActive() || !h.d.fullBtn.Disabled() {

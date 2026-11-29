@@ -282,6 +282,50 @@ func TestRecordAlwaysWriteErrorClosesSession(t *testing.T) {
 	h.mustOK("kvm_screenshot", dev("NUC"))
 }
 
+// TestRecordAlwaysConnectReportsFailedRecording: kvm_connect on a session whose mandatory
+// recording failed by itself, before recordingFailed closed the session, reports the failure.
+// It neither reports success with the old file as its recording (the recording halted, its end
+// still runs) nor starts a new recording over it (the end is done) (#214).
+func TestRecordAlwaysConnectReportsFailedRecording(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		name := "halted"
+		if ended {
+			name = "ended"
+		}
+		t.Run(name, func(t *testing.T) {
+			h, _, dir := alwaysHarness(t, redScreen())
+			p := h.mustOK("kvm_connect", dev("NUC"))["recording"].(string)
+			e := h.kvmEntry("NUC")
+			e.mu.Lock()
+			r := e.rec
+			// recordingFailed waits, as it does for the entry's lock that kvm_connect holds.
+			closeSession, release := r.failed, make(chan struct{})
+			r.failed = func() { <-release; closeSession() }
+			e.mu.Unlock()
+			// What watch does after a write error, up to recordingFailed.
+			r.halt(true)
+			if ended {
+				r.end("")
+			}
+			if r.running() == ended {
+				t.Fatalf("running = %v", r.running())
+			}
+			text := h.mustFail("kvm_connect", dev("NUC"), "was closed because its recording failed")
+			if !strings.Contains(text, p) || !strings.Contains(text, "Call kvm_connect") {
+				t.Fatalf("%q", text)
+			}
+			if n := len(aviFiles(t, dir)); n != 1 {
+				t.Fatalf("%d video files: kvm_connect started a new recording", n)
+			}
+			close(release)
+			eventually(t, "session closed", func() bool { return h.kvmEntry("NUC") == nil })
+			if np, _ := h.mustOK("kvm_connect", dev("NUC"))["recording"].(string); np == "" || np == p {
+				t.Fatalf("new recording %q", np)
+			}
+		})
+	}
+}
+
 // TestRecordAlwaysIdleTimeoutClosesSession: a mandatory recording does not keep the session
 // open; the idle timeout closes it and finishes the file (#205).
 func TestRecordAlwaysIdleTimeoutClosesSession(t *testing.T) {

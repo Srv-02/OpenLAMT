@@ -29,6 +29,14 @@ import (
 	"github.com/Srv-02/openlamt/internal/session"
 )
 
+// oldProtocol is the newest MCP protocol version before multi round-trip requests (2026-07-28):
+// the client never sees input requests or request states.
+const oldProtocol = "2025-11-25"
+
+// protocols are the protocol versions the confirmation tests run on: the newest ("") and
+// oldProtocol.
+var protocols = []string{"", oldProtocol}
+
 const (
 	testFP       = "abababababababababababababababababababababababababababababababab"
 	testPassword = "Secret-Pass-1!"
@@ -51,6 +59,10 @@ type harness struct {
 	// manualAnswers: the client hands input requests back to the test instead of answering
 	// them (MultiRoundTrip off), so a test can send any answer with any request state.
 	manualAnswers bool
+	// protocol is the MCP protocol version the client asks for; "" for the newest (2026-07-28,
+	// where the client answers input requests itself). oldProtocol makes the server ask by
+	// itself (elicitation) and call the handler again with the answer.
+	protocol string
 	// loginStore, if set, is the LoginStore the server gets instead of logins.
 	loginStore session.LoginStore
 	logger     *slog.Logger // the server's stderr log; nil discards
@@ -174,10 +186,13 @@ func (h *harness) start() {
 		if opts == nil {
 			t.Fatal("manualAnswers needs elicit: the client must announce elicitation")
 		}
+		if h.protocol != "" {
+			t.Fatal("manualAnswers needs protocol 2026-07-28: on older versions the server asks by itself")
+		}
 		opts.MultiRoundTrip = &mcp.MultiRoundTripOptions{Disabled: true}
 	}
 	c := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "v0"}, opts)
-	cs, err := c.Connect(ctx, ct, nil)
+	cs, err := c.Connect(ctx, ct, &mcp.ClientSessionOptions{ProtocolVersion: h.protocol})
 	if err != nil {
 		t.Fatal(err)
 	}

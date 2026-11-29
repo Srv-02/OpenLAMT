@@ -2,12 +2,14 @@ package mcpserver
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -27,7 +29,8 @@ const confirmKey = "openlamt_confirm"
 // and calls the handler again with the answer. A client without elicitation support and every
 // answer but an accepted confirm:true refuse. The question is bound to the call (callState): an
 // answer that comes back for another tool, with other arguments, or for a favorite that was
-// renamed or now has another host, user or TLS setting is refused (#217).
+// renamed or now has another host, user or TLS setting is refused (#217). An answer counts once:
+// its request state carries a nonce that the server takes when the answer comes back (#221).
 func (s *server) confirm(req *mcp.CallToolRequest, fav favorites.Favorite, tool string, in any, message string) (*mcp.CallToolResult, error) {
 	return s.confirmFor(req, fav, message, callKey(tool, in), staleCall)
 }
@@ -79,8 +82,9 @@ func (s *server) confirmText(req *mcp.CallToolRequest, fav favorites.Favorite, t
 	return s.ask(req, question{message: msg + "\n\n" + secretNoTLSWarning, state: s.callState(tool, in, fav), noTLS: true, stale: staleCall})
 }
 
-// bindState is the request state of a question about state on the device of fav: an HMAC over
-// the favorite's name, host, user and TLS setting and state, with the server's own key.
+// bindState is what a question about state on the device of fav is bound to: an HMAC over the
+// favorite's name, host, user and TLS setting and state, with the server's own key. The request
+// state of the question carries it together with a nonce (requestState).
 func (s *server) bindState(fav favorites.Favorite, state string) string {
 	mac := hmac.New(sha256.New, s.stateKey)
 	for _, p := range []string{fav.DisplayName(), fav.Host, fav.Username, strconv.FormatBool(fav.UseTLS), state} {
@@ -93,8 +97,8 @@ func (s *server) bindState(fav favorites.Favorite, state string) string {
 // question is what ask puts to the person in the MCP client.
 type question struct {
 	message string
-	state   string // request state the answer must carry
-	stale   string // refusal for an answer with another request state
+	state   string // what the answer is bound to (bindState); the request state carries it (requestState)
+	stale   string // refusal for an answer whose question was bound to something else
 	title   string // title of the checkbox; "" for "Run this action"
 	// risk: the OpenLAMT app asks with an orange or red warning, so the question is asked even
 	// without require_client_confirmation.
@@ -105,17 +109,12 @@ type question struct {
 }
 
 // ask puts q to the person in the MCP client. It returns (nil, nil) for an accepted confirm:true
-// with the current request state, a result carrying the input request when the client has to ask
-// first, and a refusal otherwise (also for a client without elicitation support).
+// to a question bound to q.state that was not answered before, a result carrying the input
+// request when the client has to ask first, and a refusal otherwise (also for a client without
+// elicitation support). A handler calls it at most once per call (round): the answer counts once.
 func (s *server) ask(req *mcp.CallToolRequest, q question) (*mcp.CallToolResult, error) {
-	if resp, ok := req.Params.InputResponses[confirmKey]; ok {
-		if r, ok := resp.(*mcp.ElicitResult); ok && r.Action == "accept" && r.Content["confirm"] == true {
-			if subtle.ConstantTimeCompare([]byte(req.Params.RequestState), []byte(q.state)) != 1 {
-				return nil, refuse("%s", q.stale)
-			}
-			return nil, nil
-		}
-		return nil, refuse("The action was not confirmed in the MCP client. Nothing was sent to the device.")
+	if _, answered, err := s.checkAnswer(req, q.stale, q.state); answered {
+		return nil, err
 	}
 	if p := req.Session.InitializeParams(); p == nil || p.Capabilities == nil || p.Capabilities.Elicitation == nil {
 		if q.noTLS {
@@ -136,7 +135,7 @@ func (s *server) ask(req *mcp.CallToolRequest, q question) (*mcp.CallToolResult,
 	if title == "" {
 		title = "Run this action"
 	}
-	return &mcp.CallToolResult{RequestState: q.state, InputRequests: mcp.InputRequestMap{confirmKey: &mcp.ElicitParams{
+	return &mcp.CallToolResult{RequestState: s.requestState(q.state), InputRequests: mcp.InputRequestMap{confirmKey: &mcp.ElicitParams{
 		Message: q.message,
 		RequestedSchema: &jsonschema.Schema{
 			Type: "object",
@@ -146,6 +145,125 @@ func (s *server) ask(req *mcp.CallToolRequest, q question) (*mcp.CallToolResult,
 			Required: []string{"confirm"},
 		},
 	}}}, nil
+}
+
+// checkAnswer checks the answer to a confirmation that req carries; answered is false when it
+// carries none. For an accepted confirm:true, i is the index of the binding in bindings its
+// question was bound to. Every other answer is refused: one that is not an accepted
+// confirm:true, one whose question was bound to none of bindings (stale), and one whose
+// question was answered already or has expired (#221).
+func (s *server) checkAnswer(req *mcp.CallToolRequest, stale string, bindings ...string) (i int, answered bool, err error) {
+	resp, ok := req.Params.InputResponses[confirmKey]
+	if !ok {
+		return 0, false, nil
+	}
+	if r, ok := resp.(*mcp.ElicitResult); !ok || r.Action != "accept" || r.Content["confirm"] != true {
+		return 0, true, refuse("The action was not confirmed in the MCP client. Nothing was sent to the device.")
+	}
+	i, err = s.answerFor(req.Params.RequestState, stale, bindings...)
+	return i, true, err
+}
+
+// answerUsed refuses an answer whose question was answered already or has expired (#221).
+var answerUsed = fmt.Sprintf("The answer is for a question that was answered already or has expired (questions expire after %d minutes), "+
+	"so it does not count again. Nothing was done; call the tool again.", int(questionTTL/time.Minute))
+
+// requestState is the request state of a new question bound to binding (bindState): a fresh
+// nonce, kept in s.questions until the answer comes back, and an HMAC over the nonce and
+// binding with the server's own key.
+func (s *server) requestState(binding string) string {
+	nonce := s.questions.add()
+	return nonce + "." + s.stateMAC(nonce, binding)
+}
+
+func (s *server) stateMAC(nonce, binding string) string {
+	mac := hmac.New(sha256.New, s.stateKey)
+	mac.Write([]byte(nonce))
+	mac.Write([]byte{0})
+	mac.Write([]byte(binding))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// answerFor checks the request state of an answer: i is the index of the binding in bindings
+// its question was bound to. A state bound to none of them is refused with stale; a question
+// answered already or expired with answerUsed. A matching question counts as answered now, so
+// the same request state never counts twice, also not for an identical call (#221).
+func (s *server) answerFor(state, stale string, bindings ...string) (int, error) {
+	nonce, mac, ok := strings.Cut(state, ".")
+	if ok {
+		for i, b := range bindings {
+			if hmac.Equal([]byte(mac), []byte(s.stateMAC(nonce, b))) {
+				if !s.questions.take(nonce) {
+					return 0, refuse("%s", answerUsed)
+				}
+				return i, nil
+			}
+		}
+	}
+	return 0, refuse("%s", stale)
+}
+
+// Open questions: an unanswered question is kept questionTTL long, which leaves a person time to
+// answer (on older protocol versions the server waits for the answer itself), and at most
+// maxOpenQuestions at a time, so an agent that asks without end cannot grow the server's memory.
+// An agent that calls one tool at a time has one question open; when more are open, a new one
+// drops the oldest, whose answer is then refused like an expired one.
+const (
+	questionTTL      = 30 * time.Minute
+	maxOpenQuestions = 64
+)
+
+// openQuestions keeps the nonces of the questions that wait for their answer, each with its
+// expiry. Taking a nonce removes it: each answer counts once.
+type openQuestions struct {
+	mu  sync.Mutex
+	m   map[string]time.Time // nonce -> expiry
+	now func() time.Time     // nil: time.Now; tests replace it
+}
+
+func (q *openQuestions) clock() time.Time {
+	if q.now == nil {
+		return time.Now()
+	}
+	return q.now()
+}
+
+// add keeps a new random nonce and returns it.
+func (q *openQuestions) add() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b) // never fails (crypto/rand)
+	nonce := base64.RawURLEncoding.EncodeToString(b)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	now := q.clock()
+	if q.m == nil {
+		q.m = map[string]time.Time{}
+	}
+	for n, exp := range q.m {
+		if !now.Before(exp) {
+			delete(q.m, n)
+		}
+	}
+	for len(q.m) >= maxOpenQuestions {
+		oldest, first := "", time.Time{}
+		for n, exp := range q.m {
+			if oldest == "" || exp.Before(first) {
+				oldest, first = n, exp
+			}
+		}
+		delete(q.m, oldest)
+	}
+	q.m[nonce] = now.Add(questionTTL)
+	return nonce
+}
+
+// take removes nonce and reports whether it was kept and has not expired.
+func (q *openQuestions) take(nonce string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	exp, ok := q.m[nonce]
+	delete(q.m, nonce)
+	return ok && q.clock().Before(exp)
 }
 
 // visible shows text in a confirmation prompt as it is, so a control or format character

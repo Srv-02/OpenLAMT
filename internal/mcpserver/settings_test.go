@@ -383,7 +383,7 @@ func TestChangedArgumentsAfterQuestionAreRefused(t *testing.T) {
 	req := func(state string) *mcp.CallToolRequest {
 		return &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{InputResponses: accepted, RequestState: state}}
 	}
-	state := s.callState("set_general", asked, fav)
+	state := s.requestState(s.callState("set_general", asked, fav))
 	if res, err := s.confirmChange(req(state), change{tool: "set_general", in: asked, level: amt.LevelOrange, what: "x"}, fav, ""); res != nil || err != nil {
 		t.Fatalf("same arguments: %v %v", res, err)
 	}

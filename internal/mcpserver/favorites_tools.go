@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -396,11 +395,12 @@ func (s *server) addFavorite(ctx context.Context, req *mcp.CallToolRequest, in a
 				_, err := s.ask(req, question{}) // the refusal for a client without elicitation
 				return nil, favoriteOutput{}, err
 			}
-			return addQuestion(fav, fp, state, s.cfg.RequireClientConfirmation, s.cfg.Certificates.PinFile), favoriteOutput{}, nil
+			return addQuestion(fav, fp, s.requestState(state), s.cfg.RequireClientConfirmation, s.cfg.Certificates.PinFile), favoriteOutput{}, nil
 		}
-		if subtle.ConstantTimeCompare([]byte(req.Params.RequestState), []byte(state)) != 1 {
-			return nil, favoriteOutput{}, refuse("The arguments or the certificate of the device changed while the question was open, " +
-				"so the answer was for something else. Nothing was saved; call add_favorite again.")
+		// Every answer counts once, also a declined one (#221).
+		if _, err := s.answerFor(req.Params.RequestState, "The arguments or the certificate of the device changed while the question was open, "+
+			"so the answer was for something else. Nothing was saved; call add_favorite again.", state); err != nil {
+			return nil, favoriteOutput{}, err
 		}
 		r, _ := resp.(*mcp.ElicitResult)
 		accepted := r != nil && r.Action == "accept"

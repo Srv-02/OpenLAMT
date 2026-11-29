@@ -59,8 +59,10 @@ type server struct {
 	media   *mediaManager
 	// mountAsks holds what open media_mount questions showed.
 	mountAsks mountAsks
-	// stateKey keys the request state that binds a settings or account question to its call.
+	// stateKey keys the request state that binds a question to its call.
 	stateKey []byte
+	// questions are the questions asked in the MCP client that wait for their answer (#221).
+	questions openQuestions
 }
 
 // Server is the MCP server with the device sessions it keeps across tool calls. Close it when

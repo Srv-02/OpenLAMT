@@ -44,6 +44,9 @@ const (
 const (
 	whyAMT   = "AMT ended the session"
 	whyPower = "power action"
+	// whyFavorite: the favorite changed in the app during the recording (see reopen).
+	whyFavorite = "the favorite of the device changed in the OpenLAMT app (TLS, host or user name) or was removed, " +
+		"so the recording did not open the session with the old settings and waited for a tool call to open it with the current favorite"
 )
 
 // recording is a screen recording of one device: a capture.Recorder, fed with the frames of the
@@ -424,7 +427,9 @@ func (m *kvmManager) feed(rec *recording, e *kvmEntry, fav favorites.Favorite, h
 // the recording opens the session itself after its wait, without holding e.mu, and only passively: never while a power action of the device runs (the wait
 // starts again after it), never turning KVM on, never starting user consent. Network errors are
 // tried again with a growing wait; consent, KVM off, a refused login or a changed certificate
-// make it wait for a tool call.
+// make it wait for a tool call. It opens with the favorite as it is saved now (m.current); one
+// that no longer reaches the device of e with the TLS setting of the session that dropped makes
+// it wait for a tool call, too. fav is used only without m.current.
 func (m *kvmManager) reopen(rec *recording, e *kvmEntry, fav favorites.Favorite, prev *kvmHandoff) *kvmHandoff {
 	delay, wait, passive := rec.reopenDelay, true, false
 	for {
@@ -444,9 +449,12 @@ func (m *kvmManager) reopen(rec *recording, e *kvmEntry, fav favorites.Favorite,
 		}
 		opened := e.awaitOpen()
 		power := m.powerDone(e.key)
-		var op *feedOpen
+		var (
+			op  *feedOpen
+			tls bool // of the session that dropped
+		)
 		if power == nil && !wait && !passive {
-			op = e.startFeedOpen(rec.ctx)
+			op, tls = e.startFeedOpen(rec.ctx), e.tls
 		}
 		e.mu.Unlock()
 
@@ -485,13 +493,34 @@ func (m *kvmManager) reopen(rec *recording, e *kvmEntry, fav favorites.Favorite,
 			continue
 		}
 
+		// The favorite as it is saved now, not as the recording started with it (#220): one that
+		// the app changed (TLS, host or user) or removed is left to the next tool call, which
+		// opens the session with it, with its warnings and questions.
+		cur := fav
+		if m.current != nil {
+			f, ok, err := m.current(e.key)
+			if err != nil || !ok || f.UseTLS != tls {
+				e.mu.Lock()
+				e.endFeedOpen(op)
+				e.mu.Unlock()
+				if err != nil { // the favorites could not be read: try again
+					wait, delay = true, min(delay*2, rec.reopenMax)
+					continue
+				}
+				rec.because(whyFavorite)
+				rec.waitForCall()
+				passive = true
+				continue
+			}
+			cur = f
+		}
 		m.feedStep("open")
-		c, warnings, err := m.open(op.ctx, fav, kvmOpen{passive: true})
+		c, warnings, err := m.open(op.ctx, cur, kvmOpen{passive: true})
 		e.mu.Lock()
 		var installed *kvmHandoff
 		if err == nil {
 			if !e.removed && !e.alive() && !m.powerRunning(e.key) && rec.ctx.Err() == nil {
-				e.install(c, warnings, fav.UseTLS)
+				e.install(c, warnings, cur.UseTLS)
 				installed = e.handoff.Load()
 			} else {
 				_ = c.Close()

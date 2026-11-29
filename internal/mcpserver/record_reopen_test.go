@@ -15,6 +15,7 @@ import (
 
 	"github.com/Srv-02/openlamt/internal/amt"
 	"github.com/Srv-02/openlamt/internal/capture"
+	"github.com/Srv-02/openlamt/internal/favorites"
 	"github.com/Srv-02/openlamt/internal/kvm/kvmtest"
 	"github.com/Srv-02/openlamt/internal/session"
 )
@@ -450,4 +451,112 @@ func TestRecordingGapWarnings(t *testing.T) {
 	if last := res.Warnings[maxGapWarnings]; last != "KVM was closed 6 more times; the video shows the last picture meanwhile." {
 		t.Fatalf("last warning %q", last)
 	}
+}
+
+// changeFavoriteDuringReopen starts a recording on NUC (capture.record_always if always), drops
+// its session, changes the saved favorite with change while the feed waits before its reopen (as
+// the OpenLAMT app does in the favorites file) and lets the reopen go on. It returns the
+// harness, the probe, the KVM server, the number of connects before the reopen and the steps
+// of the feed up to the first of "wait" and "resumed".
+func changeFavoriteDuringReopen(t *testing.T, always bool, change func(f *favorites.Favorite)) (*harness, *feedProbe, *kvmtest.Server, int, string) {
+	t.Helper()
+	fastReopen(t)
+	var (
+		h   *harness
+		srv *kvmtest.Server
+	)
+	if always {
+		h, srv, _ = alwaysHarness(t, redScreen())
+	} else {
+		h, srv, _ = recHarness(t)
+	}
+	p := probeFeed(h)
+	if always {
+		h.mustOK("kvm_connect", dev("NUC"))
+	} else {
+		h.mustOK("kvm_record_start", dev("NUC", "folder", t.TempDir()))
+	}
+	if err := h.keys.SetFingerprint("192.0.2.10", "admin", testFP); err != nil { // so TLS would work
+		t.Fatal(err)
+	}
+	release := p.hold("delay")
+	dropKVM(h)
+	p.wait("delay")
+	before := len(h.connectCalls())
+	change(&h.favs[0])
+	release()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case s := <-p.events:
+			if s == "wait" || s == "resumed" {
+				return h, p, srv, before, s
+			}
+		case <-deadline:
+			t.Fatal("the recording neither opened the session again nor waited")
+		}
+	}
+}
+
+// TestKVMRecordingReopenFollowsTheFavorite (#220): a recording that opens its dropped session
+// again by itself never does so with a favorite that changed in the OpenLAMT app meanwhile (TLS,
+// host or user): it waits instead, and the next tool call opens the session with the current
+// favorite. A favorite that still reaches the device the same way (only renamed) is opened again.
+func TestKVMRecordingReopenFollowsTheFavorite(t *testing.T) {
+	for _, always := range []bool{false, true} {
+		mode := map[bool]string{false: "agent recording", true: "record_always"}[always]
+		t.Run(mode+"/TLS turned on", func(t *testing.T) {
+			h, p, _, before, step := changeFavoriteDuringReopen(t, always, func(f *favorites.Favorite) { f.UseTLS = true })
+			if step != "wait" {
+				t.Fatalf("the recording opened the session again after TLS was turned on (step %q)", step)
+			}
+			for _, c := range h.connectCalls()[before:] {
+				if !c.UseTLS {
+					t.Fatalf("the recording connected without TLS: %+v", c.Host)
+				}
+			}
+			// The next tool call opens the session with the current favorite, and the recording
+			// goes on with it.
+			h.screenshot(dev("NUC"))
+			p.wait("resumed")
+			calls := h.connectCalls()
+			if last := calls[len(calls)-1]; !last.UseTLS {
+				t.Fatal("the tool call opened the session without TLS")
+			}
+			if tls, ok := h.srv.s.kvm.sessionTLS(h.favs[0]); !ok || !tls {
+				t.Fatalf("session TLS %v, running %v", tls, ok)
+			}
+			if !always {
+				out := h.mustOK("kvm_record_stop", dev("NUC"))
+				if w := warningsOf(out); !strings.Contains(w, "favorite of the device changed") {
+					t.Fatalf("warnings %q", w)
+				}
+			}
+		})
+		t.Run(mode+"/host changed", func(t *testing.T) {
+			h, _, srv, before, step := changeFavoriteDuringReopen(t, always, func(f *favorites.Favorite) { f.Host = "192.0.2.11" })
+			if step != "wait" {
+				t.Fatalf("the recording opened the session of the old host again (step %q)", step)
+			}
+			if n := len(h.connectCalls()) - before; n != 0 {
+				t.Fatalf("%d connects after the host changed", n)
+			}
+			if n := srv.Connections(); n != 1 {
+				t.Fatalf("%d KVM connections to the old host", n)
+			}
+		})
+	}
+	t.Run("renamed only", func(t *testing.T) {
+		h, _, srv, _, step := changeFavoriteDuringReopen(t, false, func(f *favorites.Favorite) { f.Name = "NUC 2" })
+		if step != "resumed" {
+			t.Fatalf("the recording did not open the session again (step %q)", step)
+		}
+		if n := srv.Connections(); n != 2 {
+			t.Fatalf("connections %d", n)
+		}
+		out := h.mustOK("kvm_record_stop", dev("NUC 2"))
+		if w := warningsOf(out); strings.Contains(w, "favorite") {
+			t.Fatalf("warnings %q", w)
+		}
+	})
 }

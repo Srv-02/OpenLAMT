@@ -115,7 +115,7 @@ func New(o Options) *Server {
 	}
 	_, _ = rand.Read(s.stateKey) // never fails (crypto/rand)
 	s.kvm = newKVMManager(o.Config.KVMIdleTimeout, s.openKVM)
-	s.kvm.recordAlways = o.Config.RecordAlways
+	s.kvm.recordAlways, s.kvm.current = o.Config.RecordAlways, s.favoriteByKey
 	s.sol = newSOLManager(o.Config.SOLIdleTimeout, s.openSOL)
 	s.media = newMediaManager(s.openIDER, s.clearISOBoot, logger)
 	srv := mcp.NewServer(&mcp.Implementation{Name: "openlamt-mcp", Title: "OpenLAMT", Version: o.Version},

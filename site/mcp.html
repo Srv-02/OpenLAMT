@@ -181,6 +181,7 @@
   <li>A recording never turns KVM on and never asks for user consent by itself. So the device never shows a code that nobody asked for.</li>
   <li>If the device asks for consent again, or KVM is off, the recording waits for the agent. It goes on once the agent calls <code>kvm_connect</code> with the code from the device screen.</li>
   <li>It also waits when the password or the trusted certificate is missing, or when the device rejects the login.</li>
+  <li>It also waits when you change the TLS setting, host or user name of the favorite in the app during the recording, or delete the favorite. It never opens KVM again with the old settings. The next KVM call of the agent opens KVM with the favorite as it is now.</li>
   <li>OpenLAMT never overwrites a file. If a name is taken, it adds <code>-2</code>, <code>-3</code> and so on.</li>
   <li>However a recording ends, the file is always finished properly.</li>
   <li>Videos are AVI files, as the app makes them. VLC and the players of Windows and macOS play them.</li>

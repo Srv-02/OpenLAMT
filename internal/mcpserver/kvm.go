@@ -40,6 +40,10 @@ type kvmManager struct {
 	closed  bool
 	idle    time.Duration // 0: never
 	open    kvmOpener
+	// current loads the saved favorite of the device with key (favKey) as it is now; ok is false
+	// if none reaches that device any more (removed, host or user changed, not allowed). A
+	// recording opens its session again only with it (see reopen); nil in tests of the manager.
+	current func(key string) (fav favorites.Favorite, ok bool, err error)
 	// recordAlways: capture.record_always. No KVM tool call runs on a session without its
 	// mandatory recording (see recorded).
 	recordAlways bool

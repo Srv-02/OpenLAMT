@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/Srv-02/openlamt/internal/favorites"
 	"github.com/Srv-02/openlamt/internal/sol"
@@ -45,18 +46,58 @@ func newSOLConn(c *sol.Client, t *solTranscript, strict bool, device string) *so
 }
 
 // openSOL opens a SOL session to the device of fav: login check, consent with code. The WS-Man
-// session is closed again; the SOL client has its own socket.
+// session is closed again; the SOL client has its own socket. Under capture.record_always the
+// transcript starts first, before the device is touched: without it no session opens, and a
+// session that does not open removes its new file again.
 func (s *server) openSOL(ctx context.Context, fav favorites.Favorite, code consentCode, agreed bool) (*solConn, []string, error) {
+	var t *solTranscript
+	if s.cfg.RecordAlways {
+		var err error
+		if t, err = s.startTranscript(fav); err != nil {
+			return nil, nil, errNoTranscript(err)
+		}
+	}
+	discard := func() {
+		if t != nil {
+			t.discard()
+		}
+	}
 	sess, warnings, err := s.openRedirection(ctx, fav, agreed)
 	if err != nil {
+		discard()
 		return nil, nil, err
 	}
 	defer sess.Close()
 	c, err := sess.OpenSOL(ctx, code)
 	if err != nil {
+		discard()
 		return nil, nil, &redirOpenError{kind: "sol", err: s.offError(err, "sol_connect")}
 	}
-	return newSOLConn(c, nil, false, fav.DisplayName()), warnings, nil
+	return newSOLConn(c, t, s.cfg.RecordAlways, fav.DisplayName()), warnings, nil
+}
+
+// startTranscript creates the transcript of a new session of fav in the capture folder under
+// the default name.
+func (s *server) startTranscript(fav favorites.Favorite) (*solTranscript, error) {
+	dir, err := s.captureDir("")
+	if err != nil {
+		return nil, err
+	}
+	f, err := s.createCapture(dir, "", fav.DisplayName(), "log")
+	if err != nil {
+		return nil, err
+	}
+	return newSOLTranscript(f, fav.DisplayName(), s.sol.now)
+}
+
+// errNoTranscript refuses sol_connect when the transcript of capture.record_always cannot start.
+func errNoTranscript(why error) error {
+	cause := why.Error()
+	if isRefusal(why) {
+		cause = explain(why)
+	}
+	return refuse("The server configuration writes a transcript of every serial console (SOL) session (capture.record_always), "+
+		"and the transcript could not start: %s. No serial console session was opened.", strings.TrimSuffix(cause, "."))
 }
 
 // solFailedRefusal refuses input to a session whose transcript failed with te.

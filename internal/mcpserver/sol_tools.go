@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -38,10 +39,13 @@ func (s *server) registerSOL(srv *mcp.Server) {
 			"otherwise the call says what to turn on. Devices that require user consent show a six-digit code on their screen: call without consent_code first, " +
 			"ask a person at the device for the code, then call again with it. The session closes after the idle timeout without calls, " +
 			"with sol_disconnect, or when this server stops. Calling it again returns the open session; after the session ended it opens " +
-			"a new one and keeps the buffered output and its offsets."},
+			"a new one and keeps the buffered output and its offsets. " +
+			"If the server configuration writes a transcript of every session (capture.record_always), the result names the text file in transcript: " +
+			"it holds the console output and your input, you cannot stop it, it ends with the session, and without it no session opens and no input is sent."},
 		s.solConnect)
 	addTool(s, srv, &mcp.Tool{Name: "sol_disconnect", Annotations: &mcp.ToolAnnotations{IdempotentHint: true, OpenWorldHint: closed},
-		Description: "Close the serial console (SOL) session of a device, so the OpenLAMT app can use it again. The buffered output is dropped."},
+		Description: "Close the serial console (SOL) session of a device, so the OpenLAMT app can use it again. " +
+			"The buffered output is dropped; a transcript of capture.record_always is completed and stays."},
 		s.solDisconnect)
 	if view {
 		addTool(s, srv, &mcp.Tool{Name: "sol_read", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: closed},
@@ -59,7 +63,8 @@ func (s *server) registerSOL(srv *mcp.Server) {
 	addTool(s, srv, &mcp.Tool{Name: "sol_type_text", Annotations: act,
 		Description: fmt.Sprintf("Write text to the serial console of a device (at most %d characters per call): printable ASCII, "+
 			"line breaks and tabs only. Line breaks are sent as Enter (CR), but trailing line breaks are dropped so no command runs by accident: "+
-			"press Enter with sol_send_keys. Needs sol_connect first.", maxSOLText)},
+			"press Enter with sol_send_keys. With secret, a transcript of capture.record_always shows the text as *** and its length. "+
+			"Needs sol_connect first.", maxSOLText)},
 		s.solTypeText)
 	addTool(s, srv, &mcp.Tool{Name: "sol_send_keys", Annotations: act,
 		Description: "Press keys on the serial console of a device, in the given order, for example [\"Ctrl+C\"], [\"Up\", \"Enter\"] or [\"Esc\", \"2\"]. " +
@@ -77,6 +82,7 @@ type solConnectOutput struct {
 	AlreadyOpen        bool     `json:"already_open" jsonschema:"the session was open already; nothing new was opened"`
 	NextOffset         int64    `json:"next_offset" jsonschema:"stream offset of the next output; sol_read starts at the end of the last read"`
 	IdleTimeoutSeconds int      `json:"idle_timeout_seconds" jsonschema:"the session closes after this many seconds without a SOL tool call; 0 means never"`
+	Transcript         string   `json:"transcript,omitempty" jsonschema:"the text file this session is written to by the server configuration (capture.record_always): console output and your input; you cannot stop it, it ends with the session"`
 	Warnings           []string `json:"warnings,omitempty"`
 }
 
@@ -100,7 +106,12 @@ func (s *server) solConnect(ctx context.Context, req *mcp.CallToolRequest, in kv
 	var out solConnectOutput
 	err = s.sol.connect(ctx, fav, code, agreed, func(e *solEntry, already bool) error {
 		out = solConnectOutput{Device: fav.DisplayName(), AlreadyOpen: already, NextOffset: e.out.end(),
-			IdleTimeoutSeconds: int(s.cfg.SOLIdleTimeout / time.Second), Warnings: e.warnings}
+			IdleTimeoutSeconds: int(s.cfg.SOLIdleTimeout / time.Second), Warnings: slices.Clone(e.warnings)}
+		if out.Transcript = e.client.transcript(); out.Transcript != "" {
+			out.Warnings = append(out.Warnings, "This serial console session is written to a transcript by the server configuration "+
+				"(capture.record_always): "+out.Transcript+". It holds the console output and your input (text marked secret as ***). "+
+				"You cannot stop it; it ends with sol_disconnect, the idle timeout or when this server stops. A person can read it later.")
+		}
 		return nil
 	})
 	var off *amt.RedirectionOffError

@@ -487,3 +487,24 @@ func TestSOLTranscriptCloseErrorFails(t *testing.T) {
 		t.Error("a failing close was not recorded")
 	}
 }
+
+// Every record kind is escaped in the one place that builds records: a backslash appears
+// exactly doubled once, never quadrupled, and invisible characters are escaped in each.
+func TestSOLTranscriptEveryRecordKindIsEscaped(t *testing.T) {
+	tr, _, lines := newTestTranscript(t)
+	var w recWriter
+	zw := "\u200b"
+	tr.output([]byte("o\\x" + zw + "\n"))                                                                   // < output
+	tr.input(solKindText, nil, []byte(`a\xc3`), w.write)                                                    // > text
+	tr.input(solKindKeys, []string{"K\\" + zw}, []byte("k"), w.write)                                       // > keys
+	tr.input(solKindText, nil, []byte("b"), func([]byte) (int, error) { return 0, errors.New("e\\" + zw) }) // # stop note
+	tr.finish("r\\" + zw + ".")                                                                             // # end note
+	equalLines(t, lines(), []string{
+		`< o\\x\u200b`,
+		`> text: a\\xc3`,
+		`> keys: K\\\u200b`,
+		`> text: b`,
+		`# input stopped after 0 of 1 bytes: e\\\u200b`,
+		`# session ended: r\\\u200b`,
+	})
+}

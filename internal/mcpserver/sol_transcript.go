@@ -79,7 +79,7 @@ func newSOLTranscript(f *os.File, device string, now func() time.Time) (*solTran
 	t.timer = time.AfterFunc(t.wait, t.flushLine)
 	t.timer.Stop()
 	var buf []byte
-	buf = appendSOLRecord(buf, now(), '#', fmt.Sprintf("OpenLAMT transcript of the serial console (SOL) of %q, written by capture.record_always. "+
+	buf = appendSOLRecord(buf, now(), '#', fmt.Sprintf("OpenLAMT transcript of the serial console (SOL) of \"%s\", written by capture.record_always. "+
 		`"<" device output, ">" agent input, "#" server note. Times are UTC.`, device))
 	if _, err := f.Write(buf); err != nil {
 		_ = f.Close()
@@ -89,8 +89,35 @@ func newSOLTranscript(f *os.File, device string, now func() time.Time) (*solTran
 	return t, nil
 }
 
-// appendSOLRecord adds "<stamp> <marker> <text>\n". text has no line end.
+// appendSOLRecord adds a "<" (device output) or "#" (server note) record, "<stamp> <marker>
+// <text>\n". It is the only place that escapes the text of those records: callers pass it raw.
+// Output keeps tabs; a note has no control characters.
 func appendSOLRecord(buf []byte, at time.Time, marker byte, text string) []byte {
+	if marker == '<' {
+		text = solEscapeSpoof(text)
+	} else {
+		text = solNote(text)
+	}
+	return appendSOLLine(buf, at, marker, text)
+}
+
+// appendSOLInput adds a ">" record built from the bytes sent (and the key names for
+// solKindKeys), escaped here.
+func appendSOLInput(buf []byte, at time.Time, kind solInputKind, keys []string, p []byte) []byte {
+	var text string
+	switch kind {
+	case solKindSecret:
+		text = fmt.Sprintf("secret: *** (%d characters)", len(p))
+	case solKindKeys:
+		text = "keys: " + solNote(strings.Join(keys, ", "))
+	default:
+		text = "text: " + solInputText(p)
+	}
+	return appendSOLLine(buf, at, '>', text)
+}
+
+// appendSOLLine writes a record whose text is escaped already.
+func appendSOLLine(buf []byte, at time.Time, marker byte, text string) []byte {
 	buf = append(buf, at.UTC().Format(solStamp)...)
 	buf = append(buf, ' ', marker, ' ')
 	buf = append(buf, text...)
@@ -169,7 +196,7 @@ func (t *solTranscript) takeText(buf []byte, text string, at time.Time) []byte {
 				for cut > 0 && !utf8.RuneStart(t.line[cut]) {
 					cut--
 				}
-				buf = appendSOLRecord(buf, t.lineAt, '<', solEscapeSpoof(string(t.line[:cut])))
+				buf = appendSOLRecord(buf, t.lineAt, '<', string(t.line[:cut]))
 				t.line = append(t.line[:0], t.line[cut:]...)
 				t.lineAt = at
 				t.flushed = true
@@ -184,7 +211,7 @@ func (t *solTranscript) takeText(buf []byte, text string, at time.Time) []byte {
 			if len(t.line) == 0 {
 				t.lineAt = at
 			}
-			buf = appendSOLRecord(buf, t.lineAt, '<', solEscapeSpoof(string(t.line)))
+			buf = appendSOLRecord(buf, t.lineAt, '<', string(t.line))
 		}
 		t.line, t.flushed = t.line[:0], false
 	}
@@ -197,7 +224,7 @@ func (t *solTranscript) flushPartial(buf []byte) []byte {
 	if len(t.line) == 0 {
 		return buf
 	}
-	buf = appendSOLRecord(buf, t.lineAt, '<', solEscapeSpoof(string(t.line)))
+	buf = appendSOLRecord(buf, t.lineAt, '<', string(t.line))
 	t.line, t.flushed = t.line[:0], true
 	t.timer.Stop()
 	return buf
@@ -238,6 +265,8 @@ func solInputText(p []byte) string {
 		switch {
 		case c == '\r' || c == '\n':
 			b.WriteString("⏎")
+		case c == '\\':
+			b.WriteString(`\\`)
 		case c == '\t' || (c >= 0x20 && c < 0x7f):
 			b.WriteByte(c)
 		default:
@@ -275,18 +304,9 @@ func (t *solTranscript) input(kind solInputKind, keys []string, p []byte, write 
 		case t.inputOff || t.ended:
 			stop = errSOLInputClosed
 		case !recorded:
-			var text string
-			switch kind {
-			case solKindSecret:
-				text = fmt.Sprintf("secret: *** (%d characters)", len(p))
-			case solKindKeys:
-				text = "keys: " + solNote(strings.Join(keys, ", "))
-			default:
-				text = "text: " + solInputText(p)
-			}
 			at := t.now()
 			buf := t.flushPartial(nil)
-			buf = appendSOLRecord(buf, at, '>', text)
+			buf = appendSOLInput(buf, at, kind, keys, p)
 			if !t.write(buf) {
 				err := t.err
 				t.mu.Unlock()
@@ -320,7 +340,7 @@ func (t *solTranscript) input(kind solInputKind, keys []string, p []byte, write 
 		t.mu.Lock()
 		if t.err == nil && !t.ended {
 			t.write(appendSOLRecord(nil, t.now(), '#',
-				solNote(fmt.Sprintf("input stopped after %d of %d bytes: %s", sent, len(p), reason))))
+				fmt.Sprintf("input stopped after %d of %d bytes: %s", sent, len(p), reason)))
 		}
 		t.mu.Unlock()
 	}
@@ -357,7 +377,7 @@ func (t *solTranscript) finish(reason string) {
 		if why == "" {
 			why = reason
 		}
-		why = strings.TrimSuffix(solNote(why), ".")
+		why = strings.TrimSuffix(why, ".")
 		if why == "" {
 			why = "closed"
 		}

@@ -21,10 +21,15 @@ import (
 )
 
 // The source check of the serial console gate (sol_gate.go): only solConn.send writes to the
-// device. It type-checks the package and follows every value of type *sol.Client, so it does
-// not depend on names: a method value, a function literal in a package-level variable, a
-// renamed import, an interface that hides the client or a helper that returns it are caught
-// alike (TestSOLGateCheckCatchesBypasses proves each pattern on small packages).
+// device. It type-checks the package and follows, in this package's code, every expression and
+// variable that is or yields a *sol.Client, every conversion of one to an interface, every
+// method of sol.Client, and every generic instance with the client in its type arguments. So it
+// does not depend on names: a method value, a function literal in a package-level variable, a
+// renamed import, an interface or a generic function that hides the client, or a helper that
+// returns it are caught alike (TestSOLGateCheckCatchesBypasses proves each pattern on small
+// packages). It does not look into other packages or package sol. The trusted base stays
+// sol_gate.go at the places the check allows, and solTranscript.input, which receives send's
+// write function.
 
 const (
 	solGateFile     = "sol_gate.go"
@@ -63,6 +68,72 @@ func carriesSOLClient(t types.Type) bool {
 		return carriesSOLClient(t.Results())
 	}
 	return isSOLClient(t)
+}
+
+// holdsSOLClient reports whether t contains sol.Client anywhere: through pointers, elements,
+// keys, fields, parameters and results, interface methods and type sets, type arguments and the
+// underlying types of named types.
+func holdsSOLClient(t types.Type, seen map[types.Type]bool) bool {
+	t = types.Unalias(t)
+	if t == nil || seen[t] {
+		return false
+	}
+	seen[t] = true
+	if isSOLClient(t) {
+		return true
+	}
+	holds := func(x types.Type) bool { return holdsSOLClient(x, seen) }
+	switch t := t.(type) {
+	case *types.Pointer:
+		return holds(t.Elem())
+	case *types.Slice:
+		return holds(t.Elem())
+	case *types.Array:
+		return holds(t.Elem())
+	case *types.Chan:
+		return holds(t.Elem())
+	case *types.Map:
+		return holds(t.Key()) || holds(t.Elem())
+	case *types.Struct:
+		for f := range t.Fields() {
+			if holds(f.Type()) {
+				return true
+			}
+		}
+	case *types.Tuple:
+		for v := range t.Variables() {
+			if holds(v.Type()) {
+				return true
+			}
+		}
+	case *types.Signature:
+		return holds(t.Params()) || holds(t.Results())
+	case *types.Interface:
+		for m := range t.Methods() {
+			if holds(m.Type()) {
+				return true
+			}
+		}
+		for e := range t.EmbeddedTypes() {
+			if holds(e) {
+				return true
+			}
+		}
+	case *types.Union:
+		for i := range t.Len() {
+			if holds(t.Term(i).Type()) {
+				return true
+			}
+		}
+	case *types.Named:
+		for a := range t.TypeArgs().Types() {
+			if holds(a) {
+				return true
+			}
+		}
+		return holds(t.Underlying())
+	}
+	return false
 }
 
 // isSOLClientMethod reports whether f is a method of sol.Client.
@@ -302,6 +373,10 @@ func convTargets(info *types.Info, e ast.Expr, parents []ast.Node) []types.Type 
 //     literal, new, a value, a conversion) and a value of type solConn; and an embedded field
 //     in solConn;
 //  6. an import of reflect or unsafe in any file;
+//  7. a generic instance (of a function, method or type) with sol.Client anywhere in its type
+//     arguments, also inferred ones, in any file: inside a generic body the client has the type
+//     of a type parameter, which rules 1 to 3 do not see;
+//  8. an interface (also a constraint) with a method OpenSOL that returns a type parameter;
 //
 // and one violation each if sol_gate.go, solConn, its raw field or send is missing.
 func solGateViolations(fset *token.FileSet, files []*ast.File, pkg *types.Package, info *types.Info) []string {
@@ -315,6 +390,38 @@ func solGateViolations(fset *token.FileSet, files []*ast.File, pkg *types.Packag
 				add(imp.Pos(), "6", "import of %s", p)
 			}
 		}
+	}
+
+	for id, inst := range info.Instances {
+		for a := range inst.TypeArgs.Types() {
+			if holdsSOLClient(a, map[types.Type]bool{}) {
+				add(id.Pos(), "7", "the generic instance %s has the raw client in its type argument %s", id.Name, a)
+				break
+			}
+		}
+	}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			it, ok := n.(*ast.InterfaceType)
+			if !ok {
+				return true
+			}
+			iface, ok := info.Types[it].Type.(*types.Interface)
+			if !ok {
+				return true
+			}
+			for m := range iface.ExplicitMethods() {
+				if m.Name() != "OpenSOL" {
+					continue
+				}
+				for r := range m.Signature().Results().Variables() {
+					if _, ok := types.Unalias(r.Type()).(*types.TypeParam); ok {
+						add(m.Pos(), "8", "an interface with OpenSOL returning the type parameter %s", r.Type())
+					}
+				}
+			}
+			return true
+		})
 	}
 
 	var gate *ast.File
@@ -592,6 +699,10 @@ var solExports = sync.OnceValues(func() (map[string]string, error) {
 	}
 	out, err := exec.Command(gocmd, "list", "-export", "-deps", "-f", "{{.ImportPath}}={{.Export}}", ".").Output()
 	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return nil, fmt.Errorf("go list -export: %w: %s", err, ee.Stderr)
+		}
 		return nil, fmt.Errorf("go list -export: %w", err)
 	}
 	m := map[string]string{}
@@ -635,7 +746,8 @@ func newSOLImporter(t *testing.T, fset *token.FileSet) solImporter {
 func checkSOLPackage(t *testing.T, fset *token.FileSet, files []*ast.File, imp types.Importer) (*types.Package, *types.Info) {
 	t.Helper()
 	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{},
-		Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
+		Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{},
+		Instances: map[*ast.Ident]types.Instance{}}
 	pkg, err := (&types.Config{Importer: imp}).Check("github.com/Srv-02/openlamt/internal/mcpserver", fset, files, info)
 	if err != nil {
 		t.Fatalf("type check: %v", err)
@@ -689,6 +801,8 @@ func (c *Client) Close() error { return nil }`
 import ("context"; "github.com/Srv-02/openlamt/internal/sol")
 type solEntry struct{ client *solConn }
 type session interface{ OpenSOL(ctx context.Context, code string) (*sol.Client, error) }
+type fakeSession struct{}
+func (*fakeSession) OpenSOL(ctx context.Context, code string) (*sol.Client, error) { return nil, nil }
 type server struct{ leakW any }
 type solTranscript struct{ onFail func() }
 func (t *solTranscript) input(p []byte, write func([]byte) (int, error)) (int, error) { return write(p) }`
@@ -783,7 +897,22 @@ func (c *solConn) Close() error { return c.solRaw.Close() }
 		"dot import":                 `import . "github.com/Srv-02/openlamt/internal/sol"` + "\n" + `func f(c *Client, p []byte) { c.Write(p) }`,
 		"reflect":                    `import "reflect"` + "\n" + `var f = func(s any) { reflect.ValueOf(s).MethodByName("Open" + "SOL").Call(nil) }`,
 		"unsafe":                     `import "unsafe"` + "\n" + `var p unsafe.Pointer`,
-		"opened into an interface":   `import ("context"; "io")` + "\n" + `func f(ctx context.Context, s session) io.Writer { w, _ := s.OpenSOL(ctx, ""); return w }`,
+		"N1 generic OpenSOL, explicit type arguments": solImport + `import "context"
+type rawOpener[C any] interface{ OpenSOL(context.Context, string) (C, error) }
+func rawSend[C interface{ Write([]byte) (int, error) }, S rawOpener[C]](ctx context.Context, s S, p []byte) {
+	if c, err := s.OpenSOL(ctx, ""); err == nil { c.Write(p) }
+}
+func f(ctx context.Context, s *fakeSession) { rawSend[*sol.Client, *fakeSession](ctx, s, []byte("x\r")) }`,
+		"N2 generic OpenSOL, inferred, no sol import": `import "context"
+type rawOpener[C any] interface{ OpenSOL(context.Context, string) (C, error) }
+func rawSend[C interface{ Write([]byte) (int, error) }](ctx context.Context, o rawOpener[C], p []byte) {
+	if c, err := o.OpenSOL(ctx, ""); err == nil { c.Write(p) }
+}
+func f(ctx context.Context, s *fakeSession) { rawSend(ctx, s, []byte("x\r")) }`,
+		"generic identity, no sol import": `import "context"
+func id[T any](x T) T { return x }
+func f(ctx context.Context, s *fakeSession) { c, _ := id(s).OpenSOL(ctx, ""); _ = id(c) }`,
+		"opened into an interface": `import ("context"; "io")` + "\n" + `func f(ctx context.Context, s session) io.Writer { w, _ := s.OpenSOL(ctx, ""); return w }`,
 	}
 	// Must stay clean next to either gate: the sentinel errors and the gate's methods are allowed.
 	const allowedSrc = `package mcpserver
@@ -799,10 +928,12 @@ func h(e *solEntry, p []byte) (int, error) { defer e.client.Close(); return e.cl
 	}
 	const send = "\tif !c.solStrict {"
 	gateChanges := map[string]gateCase{
-		"raw client returned":            {code: `func (c *solConn) raw() *sol.Client { return c.solRaw }`},
-		"raw client handed out":          {code: `func (c *solConn) w() any { return c.solRaw }`},
-		"method value in gate":           {code: `func (c *solConn) w() any { return c.solRaw.Write }`},
-		"second write":                   {code: `func (c *solConn) again(p []byte) { c.solRaw.Write(p) }`},
+		"raw client returned":   {code: `func (c *solConn) raw() *sol.Client { return c.solRaw }`},
+		"raw client handed out": {code: `func (c *solConn) w() any { return c.solRaw }`},
+		"method value in gate":  {code: `func (c *solConn) w() any { return c.solRaw.Write }`},
+		"second write":          {code: `func (c *solConn) again(p []byte) { c.solRaw.Write(p) }`},
+		"N3 generic newSOLConn": {code: "var keptAny any", edits: [][2]string{{"func newSOLConn(c *sol.Client, t *solTranscript) *solConn {",
+			"func newSOLConn[C interface{ *sol.Client; Write([]byte) (int, error); Close() error }](c C, t *solTranscript) *solConn {\n\tkeptAny = c\n\tc.Write([]byte(\"x\"))"}}},
 		"second write in send":           {edits: [][2]string{{send, "\t_, _ = c.solRaw.Write(nil)\n" + send}}},
 		"read in the wrong place":        {code: `func (c *solConn) peek(p []byte) { c.solRaw.Read(p) }`},
 		"client in another type":         {code: `type leak struct{ c *sol.Client }`},

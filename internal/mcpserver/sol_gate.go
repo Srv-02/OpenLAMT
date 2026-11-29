@@ -16,9 +16,12 @@ import (
 // transcript's lock, so no change of the transcript falls between the check and the send.
 // input gets the one write function of send for the call and never stores it. Nothing outside
 // this file touches the fields of solConn or package sol beyond its sentinel errors, and in this
-// file the one raw Write sits in send (TestSOLInputOnlyThroughTheGate type-checks the package
-// and follows every value of type *sol.Client). solTranscript.input gets the write function and
-// is trusted not to keep it; review it as part of the gate.
+// file the one raw Write sits in send. TestSOLInputOnlyThroughTheGate checks that on the
+// type-checked package: every expression and variable of this package that is or yields a
+// *sol.Client, its conversions to interfaces, the methods of sol.Client and generic instances
+// with the client in their type arguments. It does not look into other packages. This file, at
+// the places the check allows, and solTranscript.input, which gets the write function and must
+// not keep it, are the trusted base; review them as part of the gate.
 
 // solOpener opens a SOL session to the host and user of fav with the consent code (may be
 // empty). agreed: the person in the MCP client agreed to turn SOL on (see server.mayEnable).

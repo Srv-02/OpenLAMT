@@ -82,6 +82,40 @@ func parent(parents []ast.Node, i int) ast.Node {
 	return parents[len(parents)-i]
 }
 
+// innermostFunc is the nearest *ast.FuncDecl or *ast.FuncLit above a node, or nil.
+func innermostFunc(parents []ast.Node) ast.Node {
+	for i := len(parents) - 1; i >= 0; i-- {
+		switch parents[i].(type) {
+		case *ast.FuncDecl, *ast.FuncLit:
+			return parents[i]
+		}
+	}
+	return nil
+}
+
+// enclosingDecl is the *ast.FuncDecl above a node, or nil.
+func enclosingDecl(parents []ast.Node) *ast.FuncDecl {
+	for _, p := range parents {
+		if fd, ok := p.(*ast.FuncDecl); ok {
+			return fd
+		}
+	}
+	return nil
+}
+
+// isGateSend reports whether d is func (… *solConn) send.
+func isGateSend(d *ast.FuncDecl) bool {
+	if d.Name.Name != "send" || d.Recv == nil || len(d.Recv.List) != 1 {
+		return false
+	}
+	star, ok := d.Recv.List[0].Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	id, ok := star.X.(*ast.Ident)
+	return ok && id.Name == solGateTypeName
+}
+
 // solGateViolations returns every place in files (one package) where the raw SOL client could
 // be reached other than through solConn.send in sol_gate.go. Rules, by number in the messages:
 //
@@ -93,19 +127,39 @@ func parent(parents []ast.Node, i int) ast.Node {
 //  4. the identifier solConn other than under a * (a literal, new, a value, a conversion).
 //
 // In the gate file:
-//  5. an identifier named like a field of solConn of type *S.Client, other than its
+//  5. an identifier named like a field of solConn of type *S.Client (R), other than its
 //     declaration, a key of a composite literal, or the receiver of Write, Read, Done, Err or
 //     Close (the raw client leaves the gate);
-//  6. ….<raw field>.Write other than exactly once, as the function of a call;
+//  6. any selector .Write but one: <x>.<R>.Write as the function of a call in the body of
+//     func (*solConn) send, either directly or in the function literal of "name := func…", a
+//     statement of that body; and (6b) that name in send other than as the function of a call
+//     or as an argument of <x>.<log>.input(…) (log: a field of type *solTranscript), in both
+//     cases not inside a nested function literal: the write is never returned, stored or
+//     wrapped;
 //  7. S.Client in the results of a function type or in a package-level var, and (7b) anywhere
 //     but as the type of a raw field of solConn or of a function parameter;
-//  8. an embedded field in solConn (it would promote Write).
+//  8. an embedded field in solConn (it would promote Write);
+//  9. a raw value (a parameter of type *S.Client, or the result of a call of .OpenSOL) other
+//     than as the receiver of Read, Done, Err or Close, the value of an R key in a composite
+//     literal, or an argument of newSOLConn.
 //
-// And one violation each if the gate file, solConn (its fields F) or a raw field (R) is missing.
+// In every file:
+//  10. an import of reflect or unsafe (a way around names).
+//
+// And one violation each if the gate file, solConn (its fields F), a raw field (R) or
+// func (*solConn) send is missing.
 func solGateViolations(fset *token.FileSet, files []*ast.File) []string {
 	var out []string
 	add := func(pos token.Pos, rule, format string, args ...any) {
 		out = append(out, fmt.Sprintf("%s: rule %s: %s", fset.Position(pos), rule, fmt.Sprintf(format, args...)))
+	}
+
+	for _, f := range files {
+		for _, imp := range f.Imports {
+			if p, _ := strconv.Unquote(imp.Path.Value); p == "reflect" || p == "unsafe" {
+				add(imp.Pos(), "10", "import of %s", p)
+			}
+		}
 	}
 
 	var gate *ast.File
@@ -115,14 +169,15 @@ func solGateViolations(fset *token.FileSet, files []*ast.File) []string {
 		}
 	}
 	if gate == nil {
-		return []string{solGateFile + ": the gate file is missing"}
+		return append(out, solGateFile+": the gate file is missing")
 	}
 	gateSOL, _ := solImportName(gate)
 
-	// F and R from the declaration of solConn.
-	fields, raw := map[string]bool{}, map[string]bool{}
+	// F, R and the transcript fields from the declaration of solConn.
+	fields, raw, logs := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	declared := map[*ast.Ident]bool{} // the field names in the declaration
 	allowedClient := map[ast.Expr]bool{}
+	hasRaw := false
 	var gateType *ast.StructType
 	ast.Inspect(gate, func(n ast.Node) bool {
 		if ts, ok := n.(*ast.TypeSpec); ok && ts.Name.Name == solGateTypeName {
@@ -131,25 +186,29 @@ func solGateViolations(fset *token.FileSet, files []*ast.File) []string {
 		return gateType == nil
 	})
 	if gateType == nil {
-		return []string{fmt.Sprintf("%s: struct %s is missing", fset.Position(gate.Package), solGateTypeName)}
+		return append(out, fmt.Sprintf("%s: struct %s is missing", fset.Position(gate.Package), solGateTypeName))
 	}
 	for _, fld := range gateType.Fields.List {
 		if len(fld.Names) == 0 {
 			add(fld.Pos(), "8", "%s embeds a field; its methods would be reachable outside the gate", solGateTypeName)
 		}
-		star, isRaw := fld.Type.(*ast.StarExpr)
-		isRaw = isRaw && isSOLClient(star.X, gateSOL)
+		star, isStar := fld.Type.(*ast.StarExpr)
+		isRaw := isStar && isSOLClient(star.X, gateSOL)
 		if isRaw {
-			allowedClient[star.X] = true
+			allowedClient[star.X], hasRaw = true, true
+		}
+		isLog := false
+		if isStar {
+			id, ok := star.X.(*ast.Ident)
+			isLog = ok && id.Name == "solTranscript"
 		}
 		for _, id := range fld.Names {
 			fields[id.Name], declared[id] = true, true
-			if isRaw {
-				raw[id.Name] = true
-			}
+			raw[id.Name] = raw[id.Name] || isRaw
+			logs[id.Name] = logs[id.Name] || isLog
 		}
 	}
-	if len(raw) == 0 {
+	if !hasRaw {
 		out = append(out, fmt.Sprintf("%s: %s has no field of type *%s.Client", fset.Position(gateType.Pos()), solGateTypeName, gateSOL))
 	}
 
@@ -182,48 +241,158 @@ func solGateViolations(fset *token.FileSet, files []*ast.File) []string {
 			continue
 		}
 
-		// The gate file. Parameters of type *S.Client are allowed (7b).
-		ast.Inspect(f, func(n ast.Node) bool {
-			if ft, ok := n.(*ast.FuncType); ok && ft.Params != nil {
-				for _, fld := range ft.Params.List {
+		// The gate file.
+		var send *ast.FuncDecl
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil && isGateSend(fd) {
+				send = fd
+			}
+		}
+		if send == nil {
+			add(f.Package, "6", "func (*%s) send is missing", solGateTypeName)
+		}
+		// Raw values per function (rule 9) and parameters of type *S.Client (7b).
+		rawVals := map[*ast.FuncDecl]map[string]bool{}
+		rawDecl := map[*ast.Ident]bool{}
+		markRaw := func(fd *ast.FuncDecl, id *ast.Ident) {
+			if fd == nil || id.Name == "_" {
+				return
+			}
+			if rawVals[fd] == nil {
+				rawVals[fd] = map[string]bool{}
+			}
+			rawVals[fd][id.Name], rawDecl[id] = true, true
+		}
+		isOpen := func(x ast.Expr) bool {
+			call, ok := x.(*ast.CallExpr)
+			if !ok {
+				return false
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			return ok && sel.Sel.Name == "OpenSOL"
+		}
+		inspectWithParents(f, func(n ast.Node, parents []ast.Node) {
+			fd := enclosingDecl(parents)
+			switch n := n.(type) {
+			case *ast.FuncType:
+				if n.Params == nil {
+					return
+				}
+				for _, fld := range n.Params.List {
 					if star, ok := fld.Type.(*ast.StarExpr); ok && isSOLClient(star.X, s) {
 						allowedClient[star.X] = true
+						for _, id := range fld.Names {
+							markRaw(fd, id)
+						}
+					}
+				}
+			case *ast.AssignStmt:
+				if len(n.Rhs) == 1 && len(n.Lhs) > 0 && isOpen(n.Rhs[0]) {
+					if id, ok := n.Lhs[0].(*ast.Ident); ok {
+						markRaw(fd, id)
+					}
+				}
+			case *ast.ValueSpec:
+				if len(n.Values) == 1 && len(n.Names) > 0 && isOpen(n.Values[0]) {
+					markRaw(fd, n.Names[0])
+				}
+			}
+		})
+
+		calls := 0
+		var writeName *ast.Ident // the name of the write function in send, if any
+		inspectWithParents(f, func(n ast.Node, parents []ast.Node) {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Write" {
+				return
+			}
+			inner, ok := sel.X.(*ast.SelectorExpr)
+			call, isCall := parent(parents, 1).(*ast.CallExpr)
+			if !ok || !raw[inner.Sel.Name] || !isCall || call.Fun != sel || send == nil || enclosingDecl(parents) != send {
+				add(sel.Pos(), "6", "a .Write other than the one write of func (*%s) send", solGateTypeName)
+				return
+			}
+			var lits []int
+			for i, p := range parents {
+				if _, ok := p.(*ast.FuncLit); ok {
+					lits = append(lits, i)
+				}
+			}
+			valid := len(lits) == 0
+			if len(lits) == 1 && lits[0] >= 2 {
+				i := lits[0]
+				as, ok := parents[i-1].(*ast.AssignStmt)
+				if ok && as.Tok == token.DEFINE && len(as.Lhs) == 1 && len(as.Rhs) == 1 && as.Rhs[0] == parents[i] && parents[i-2] == send.Body {
+					if id, ok := as.Lhs[0].(*ast.Ident); ok && id.Name != "_" {
+						valid, writeName = true, id
 					}
 				}
 			}
-			return true
+			calls++
+			switch {
+			case !valid:
+				add(sel.Pos(), "6", "%s.Write in a function literal other than the write function of send", inner.Sel.Name)
+			case calls > 1:
+				add(sel.Pos(), "6", "a second %s.Write", inner.Sel.Name)
+			}
 		})
-		calls := 0
+		if calls == 0 {
+			add(f.Package, "6", "no call of the raw client's Write: the gate does not send")
+		}
+
 		inspectWithParents(f, func(n ast.Node, parents []ast.Node) {
 			switch n := n.(type) {
 			case *ast.Ident:
+				p1, p2 := parent(parents, 1), parent(parents, 2)
+				if writeName != nil && n != writeName && n.Name == writeName.Name && enclosingDecl(parents) == send {
+					ok := false
+					if call, isCall := p1.(*ast.CallExpr); isCall && innermostFunc(parents) == send {
+						if call.Fun == n {
+							ok = true
+						} else if in, isSel := call.Fun.(*ast.SelectorExpr); isSel && in.Sel.Name == "input" && slices.Contains(call.Args, ast.Expr(n)) {
+							if lx, isSel := in.X.(*ast.SelectorExpr); isSel && logs[lx.Sel.Name] {
+								ok = true
+							}
+						}
+					}
+					if !ok {
+						add(n.Pos(), "6b", "the write function %s of send is returned, stored or wrapped", n.Name)
+					}
+				}
+				if fd := enclosingDecl(parents); fd != nil && rawVals[fd][n.Name] && !rawDecl[n] {
+					ok := false
+					if sel, isSel := p1.(*ast.SelectorExpr); isSel && sel.X == n && sel.Sel.Name != "Write" && solRawMethods[sel.Sel.Name] {
+						ok = true
+					}
+					if kv, isKV := p1.(*ast.KeyValueExpr); isKV && kv.Value == n {
+						if k, isID := kv.Key.(*ast.Ident); isID && raw[k.Name] {
+							_, ok = p2.(*ast.CompositeLit)
+						}
+					}
+					if call, isCall := p1.(*ast.CallExpr); isCall && slices.Contains(call.Args, ast.Expr(n)) {
+						if fn, isID := call.Fun.(*ast.Ident); isID && fn.Name == "newSOLConn" {
+							ok = true
+						}
+					}
+					if !ok {
+						add(n.Pos(), "9", "the raw client %s leaves the gate", n.Name)
+					}
+				}
 				if !raw[n.Name] || declared[n] {
 					return
 				}
-				p1 := parent(parents, 1)
 				if kv, ok := p1.(*ast.KeyValueExpr); ok && kv.Key == n {
-					if _, ok := parent(parents, 2).(*ast.CompositeLit); ok {
+					if _, ok := p2.(*ast.CompositeLit); ok {
 						return
 					}
 				}
 				if sel, ok := p1.(*ast.SelectorExpr); ok && sel.Sel == n {
-					if m, ok := parent(parents, 2).(*ast.SelectorExpr); ok && m.X == sel && solRawMethods[m.Sel.Name] {
+					if m, ok := p2.(*ast.SelectorExpr); ok && m.X == sel && solRawMethods[m.Sel.Name] {
 						return
 					}
 				}
 				add(n.Pos(), "5", "the raw client %s leaves the gate", n.Name)
 			case *ast.SelectorExpr:
-				if inner, ok := n.X.(*ast.SelectorExpr); ok && raw[inner.Sel.Name] && n.Sel.Name == "Write" {
-					if call, ok := parent(parents, 1).(*ast.CallExpr); ok && call.Fun == n {
-						calls++
-						if calls > 1 {
-							add(n.Pos(), "6", "a second %s.Write", inner.Sel.Name)
-						}
-						return
-					}
-					add(n.Pos(), "6", "%s.Write other than as the function of a call", inner.Sel.Name)
-					return
-				}
 				if isSOLClient(n, s) && !allowedClient[n] {
 					add(n.Pos(), "7b", "%s.Client other than as the type of a raw field of %s or of a parameter", s, solGateTypeName)
 				}
@@ -239,9 +408,6 @@ func solGateViolations(fset *token.FileSet, files []*ast.File) []string {
 				})
 			}
 		})
-		if calls == 0 {
-			add(f.Package, "6", "no call of the raw client's Write: the gate does not send")
-		}
 		for _, d := range f.Decls {
 			if gd, ok := d.(*ast.GenDecl); ok && gd.Tok == token.VAR {
 				ast.Inspect(gd, func(r ast.Node) bool {
@@ -325,6 +491,8 @@ func (c *solConn) Close() error { return c.solRaw.Close() }`
 		"dial":                       `import "github.com/Srv-02/openlamt/internal/sol"` + "\n" + `var c, _ = sol.Dial(nil, sol.Config{})`,
 		"renamed import":             `import s "github.com/Srv-02/openlamt/internal/sol"` + "\n" + `func f(c *s.Client, p []byte) { c.Write(p) }`,
 		"dot import":                 `import . "github.com/Srv-02/openlamt/internal/sol"` + "\n" + `func f(c *Client, p []byte) { c.Write(p) }`,
+		"reflect":                    `import "reflect"` + "\n" + `var f = func(s any) { reflect.ValueOf(s).MethodByName("Open" + "SOL").Call(nil) }`,
+		"unsafe":                     `import "unsafe"` + "\n" + `var p unsafe.Pointer`,
 	}
 	// Must stay clean next to gateSrc: the sentinel errors are allowed.
 	const allowedSrc = `package mcpserver
@@ -339,12 +507,31 @@ func g(e *solEntry) *solConn { return e.client }`
 		"second write":            `func (c *solConn) again(p []byte) { c.solRaw.Write(p) }`,
 		"client in another type":  `type leak struct{ c *sol.Client }`,
 		"client in a package var": `var last func() *sol.Client`,
+		"raw parameter written":   `func g(c *sol.Client, p []byte) { c.Write(p) }`,
+		"raw parameter printed":   `func g(c *sol.Client) { fmt.Fprint(c, "x") }`,
+		"opened client kept":      `func g(s session) any { c, _ := s.OpenSOL(nil, ""); return c }`,
 	}
+	const send = "func (c *solConn) send(p []byte) (int, error) { return c.solRaw.Write(p) }"
 	gateEdits := map[string][2]string{ // replacements in gateSrc
-		"embedded client": {"solStrict bool }", "solStrict bool; *sol.Client }"},
-		"no raw field":    {"solRaw *sol.Client;", "solRaw any;"},
-		"no gate type":    {"type solConn struct", "type solConnX struct"},
-		"no write":        {"return c.solRaw.Write(p)", "return 0, nil"},
+		"write in another method": {send, "func (c *solConn) send(p []byte) (int, error) { return c.raw(p) }\n" +
+			"func (c *solConn) raw(p []byte) (int, error) { return c.solRaw.Write(p) }"},
+		"writer returned": {send, "func (c *solConn) send(p []byte) func([]byte) (int, error) {\n" +
+			"write := func(b []byte) (int, error) { return c.solRaw.Write(b) }\nreturn write }"},
+		"write stored in a package var": {send, "var keep func([]byte) (int, error)\n" +
+			"func (c *solConn) send(p []byte) (int, error) {\nwrite := func(b []byte) (int, error) { return c.solRaw.Write(b) }\nkeep = write\nreturn write(p) }"},
+		"write wrapped": {send, "func (c *solConn) send(p []byte) (int, error) {\nwrite := func(b []byte) (int, error) { return c.solRaw.Write(b) }\n" +
+			"c.w = func(b []byte) (int, error) { return write(b) }\nreturn write(p) }"},
+		"write literal returned": {send, "func (c *solConn) send() func([]byte) (int, error) {\n" +
+			"return func(b []byte) (int, error) { return c.solRaw.Write(b) } }"},
+		"write to another input": {send, "func (c *solConn) send(p []byte) (int, error) {\nwrite := func(b []byte) (int, error) { return c.solRaw.Write(b) }\n" +
+			"return c.other.input(p, write) }"},
+		"write address taken": {send, "func (c *solConn) send(p []byte) (int, error) {\nwrite := func(b []byte) (int, error) { return c.solRaw.Write(b) }\n" +
+			"keep(&write)\nreturn write(p) }"},
+		"embedded client":    {"solStrict bool }", "solStrict bool; *sol.Client }"},
+		"no raw field":       {"solRaw *sol.Client;", "solRaw any;"},
+		"no gate type":       {"type solConn struct", "type solConnX struct"},
+		"unsafe in the gate": {`import "github.com/Srv-02/openlamt/internal/sol"`, `import ("unsafe"; "github.com/Srv-02/openlamt/internal/sol")`},
+		"no write":           {"return c.solRaw.Write(p)", "return 0, nil"},
 	}
 
 	if v := solGateCheck(t, map[string]string{solGateFile: gateSrc}); len(v) != 0 {
@@ -352,6 +539,28 @@ func g(e *solEntry) *solConn { return e.client }`
 	}
 	if v := solGateCheck(t, map[string]string{solGateFile: gateSrc, "allowed.go": allowedSrc}); len(v) != 0 {
 		t.Fatalf("sentinel errors and *solConn: %v", v)
+	}
+	// The shape of the real gate: a write function, handed to the transcript's input only.
+	const fullGate = `package mcpserver
+import "github.com/Srv-02/openlamt/internal/sol"
+type solConn struct { solRaw *sol.Client; solLog *solTranscript; solStrict bool }
+func newSOLConn(c *sol.Client, t *solTranscript) *solConn {
+	t.onFail = func() { _ = c.Close() }
+	return &solConn{solRaw: c, solLog: t}
+}
+func (s *server) openSOL(sess session) (*solConn, error) {
+	c, err := sess.OpenSOL(nil, "")
+	if err != nil { return nil, err }
+	return newSOLConn(c, nil), nil
+}
+func (c *solConn) send(p []byte) (int, error) {
+	write := func(b []byte) (int, error) { return c.solRaw.Write(b) }
+	if !c.solStrict { return write(p) }
+	return c.solLog.input(p, write)
+}
+func (c *solConn) Done() <-chan struct{} { return c.solRaw.Done() }`
+	if v := solGateCheck(t, map[string]string{solGateFile: fullGate}); len(v) != 0 {
+		t.Fatalf("full gate: %v", v)
 	}
 	if v := solGateCheck(t, map[string]string{"allowed.go": allowedSrc}); len(v) == 0 {
 		t.Error("no gate file: no violation")
@@ -387,6 +596,17 @@ func TestSOLGateRefusesWithoutTranscript(t *testing.T) {
 	var r *refusal
 	if n != 0 || !errors.As(err, &r) || !strings.Contains(err.Error(), "Nothing was sent") || !strings.Contains(err.Error(), `"NUC"`) {
 		t.Fatalf("send = %d, %v", n, err)
+	}
+}
+
+// TestSOLClosedRefusal: a session that closes during an input says how much went out.
+func TestSOLClosedRefusal(t *testing.T) {
+	if err := solClosedRefusal("NUC", 0, 1500).Error(); !strings.Contains(err, "Nothing was sent.") {
+		t.Errorf("nothing sent: %q", err)
+	}
+	err := solClosedRefusal("NUC", 1000, 1500).Error()
+	if !strings.Contains(err, "1000 of 1500 bytes were sent; nothing more was sent.") || strings.Contains(err, "Nothing was sent") {
+		t.Errorf("partly sent: %q", err)
 	}
 }
 

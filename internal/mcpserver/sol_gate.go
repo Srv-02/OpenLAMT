@@ -15,8 +15,10 @@ import (
 // the transcript failed, is closing or has ended, writes the input record and sends under the
 // transcript's lock, so no change of the transcript falls between the check and the send.
 // input gets the one write function of send for the call and never stores it. Nothing outside
-// this file touches the fields of solConn or package sol beyond its sentinel errors
-// (TestSOLInputOnlyThroughTheGate checks that).
+// this file touches the fields of solConn or package sol beyond its sentinel errors, and in this
+// file the one raw Write sits in send (TestSOLInputOnlyThroughTheGate checks that). The check
+// reads names, not types: this file and solTranscript.input, which gets the write function, are
+// the trusted base and are reviewed as such.
 
 // solOpener opens a SOL session to the host and user of fav with the consent code (may be
 // empty). agreed: the person in the MCP client agreed to turn SOL on (see server.mayEnable).
@@ -80,9 +82,19 @@ func (c *solConn) send(p []byte, kind solInputKind, keys []string) (int, error) 
 	case errors.As(err, &te):
 		return n, solFailedRefusal(c.solName, te)
 	case errors.Is(err, errSOLInputClosed):
-		return n, refuse("The serial console session of %q is closing or has ended. Nothing was sent. Call sol_connect to open it again.", c.solName)
+		return n, solClosedRefusal(c.solName, n, len(p))
 	}
 	return n, err
+}
+
+// solClosedRefusal refuses input to a session that is closing or has ended; sent of total bytes
+// went out before.
+func solClosedRefusal(device string, sent, total int) error {
+	if sent == 0 {
+		return refuse("The serial console session of %q is closing or has ended. Nothing was sent. Call sol_connect to open it again.", device)
+	}
+	return refuse("The serial console session of %q is closing or has ended. %d of %d bytes were sent; nothing more was sent. "+
+		"Call sol_connect to open it again.", device, sent, total)
 }
 
 func (c *solConn) Read(p []byte) (int, error) { return c.solRaw.Read(p) }

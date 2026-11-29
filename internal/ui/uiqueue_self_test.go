@@ -179,6 +179,17 @@ func TestWaitHelpers(t *testing.T) {
 	}
 	go fyne.Do(func() { n++ })
 	waitFor(t, func() bool { return n == 2 })
+	// Deterministic: the callback is queued before the sleep starts, so only a uiSleep that
+	// runs the queue can have executed it when it returns.
+	posted := make(chan struct{})
+	n0 := n
+	go func() { fyne.Do(func() { n++ }); close(posted) }()
+	<-posted
+	uiSleep(50 * time.Millisecond * raceScale)
+	if n != n0+1 {
+		t.Fatal("uiSleep did not run the queued callback")
+	}
+	n0 = n
 	start := time.Now()
 	time.AfterFunc(10*time.Millisecond, func() { fyne.Do(func() { n++ }) })
 	uiSleep(50 * time.Millisecond)
@@ -186,7 +197,7 @@ func TestWaitHelpers(t *testing.T) {
 		t.Fatalf("uiSleep returned after %v", time.Since(start))
 	}
 	// The timer may fire late on a loaded runner: wait for it instead of assuming 10 ms.
-	waitFor(t, func() bool { return n == 3 })
+	waitFor(t, func() bool { return n == n0+1 })
 	full := make(chan struct{}, 1)
 	signal(full)
 	signal(full) // must not block

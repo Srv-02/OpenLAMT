@@ -276,12 +276,6 @@ func (s *server) kvmConnect(ctx context.Context, req *mcp.CallToolRequest, in kv
 	}
 	var out kvmConnectOutput
 	err = s.kvm.connect(ctx, fav, code, agreed, func(e *kvmEntry, already bool) error {
-		// A mandatory recording that failed by itself closes the session (recordingFailed, which
-		// waits for e.mu): report that, not the old file as the recording of a session that is
-		// about to close, and do not start a new recording over the failure (#214).
-		if r := e.rec; s.cfg.RecordAlways && r != nil && r.mandatory && r.failedNow() {
-			return errRecordingFailed(fav, r.end(""))
-		}
 		if s.cfg.RecordAlways && !e.rec.running() {
 			r, err := s.startMandatory(ctx, e, fav, dir)
 			if err != nil {
@@ -289,7 +283,7 @@ func (s *server) kvmConnect(ctx context.Context, req *mcp.CallToolRequest, in kv
 				e.shut("")
 				return errNoRecording(err, true)
 			}
-			e.setRec(r) // replaces none, or one that ended without failing
+			e.setRec(r) // replaces none, or one that ended without failing (connect refuses a failed one)
 		}
 		// The wake keys are input to the host: only with the tool group kvm_input (never in
 		// read_only).

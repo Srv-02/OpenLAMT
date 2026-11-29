@@ -499,6 +499,9 @@ func (m *kvmManager) connectLocked(ctx context.Context, e *kvmEntry, created boo
 		if e.removed { // closed meanwhile: start over
 			return true, nil
 		}
+		if err := m.failedRecording(fav, e); err != nil {
+			return false, err
+		}
 		if !e.alive() {
 			c, warnings, err := m.open(ctx, fav, kvmOpen{code: code, agreed: agreed})
 			if err != nil {
@@ -529,10 +532,23 @@ func (m *kvmManager) connectLocked(ctx context.Context, e *kvmEntry, created boo
 		}
 		late = l
 	}
+	if err := m.failedRecording(fav, e); err != nil { // it failed while awaitFeed waited
+		return false, err
+	}
 	e.lastUsed = m.now()
 	err = fn(e, !opened)
 	e.lastUsed = m.now()
 	return false, err
+}
+
+// failedRecording refuses kvm_connect on e, whose mandatory recording failed by itself, before
+// it opens KVM again (which might use up a consent code) or reports success with the old file:
+// recordingFailed, which waits for e.mu, closes the session next (#214). The caller holds e.mu.
+func (m *kvmManager) failedRecording(fav favorites.Favorite, e *kvmEntry) error {
+	if r := e.rec; m.recordAlways && r != nil && r.mandatory && r.failedNow() {
+		return errRecordingFailed(fav, r.end(""))
+	}
+	return nil
 }
 
 // reopenError: the session had ended and opening it again failed.

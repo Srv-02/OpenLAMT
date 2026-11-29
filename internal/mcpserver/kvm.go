@@ -467,7 +467,7 @@ func (m *kvmManager) connect(ctx context.Context, fav favorites.Favorite, code c
 		if e == nil {
 			// Locked before it is in entries, so no tool call runs on the new session before fn
 			// (under capture.record_always: before its recording started).
-			e, created = newKVMEntry(key, m.recordAlways, m.onSent), true
+			e, created = newKVMEntry(m, key), true
 			e.mu.Lock()
 			m.entries[key] = e
 		}

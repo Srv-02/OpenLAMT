@@ -22,11 +22,30 @@ import (
 // or the name of a variable: a method value, a method expression, a function literal in a
 // package-level variable, a renamed import, an embedded client, an interface or a generic
 // function that hides the client are caught alike (TestKVMGateCheckCatchesBypasses proves each
-// pattern next to the real package). It does not look into other packages or package kvm.
-// Rules 2, 4 and 5 keep a client of this package from reaching code there: through the
-// parameters and receivers of their functions and methods, their variables and fields, an
-// interface, or a generic. What other packages do with a client they open themselves (kvm.Dial,
-// the session's OpenKVM) is outside the check. The trusted base is kvm_gate.go.
+// pattern next to the real package; TestKVMGateCheckCatchesStateBypasses those of rules 2 and 7).
+// It does not look into other packages or package kvm. Rules 2, 4 and 5 keep a client of this
+// package from reaching code there: through the parameters, results and receivers of their
+// functions and methods, their variables and fields, an interface, or a generic. Rule 7 keeps
+// the state the gate decides by (record_always, the recording, the client it shows) to the
+// places that set it today.
+//
+// The trusted base is kvm_gate.go and the functions the allow lists name (kvmOpenMethods,
+// kvmFeedFuncs, kvmFeedCallees, kvmStateWrites, kvmStateCalls): what they do is not judged.
+// Known limits, left out on purpose:
+//   - a defined type over the client (type rawc kvm.Client) has no methods, so (*rawc)(c)
+//     converted to an interface passes rule 4; code that gets it back as a *kvm.Client in this
+//     package fails rule 1, code in another package is not checked;
+//   - a deliberate reimplementation of the KVM protocol over package net in this package: only
+//     internal/redir is kept out (rule 6), net is not;
+//   - other packages that open their own clients (kvm.Dial, the session's OpenKVM) and send
+//     input with them, and what packages kvm, capture, typing and session do in general;
+//   - whoever builds the Config outside this package (cmd/openlamt-mcp) decides
+//     capture.record_always; rule 7 only keeps code here from changing it after Load and New;
+//   - state of the package other than kvmStateWrites (the manager's entries and opener, the
+//     audit hook onSent), and the methods of recording that close the gate (halt, closeInput,
+//     end), which any code may call: they only make the gate refuse;
+//   - test files, and build contexts other than gateBuildEnvs on the OS the test runs on (CI
+//     runs it on Linux, macOS and Windows).
 
 const (
 	kvmGateFile      = "kvm_gate.go"
@@ -81,9 +100,10 @@ func exposesKVMClient(t types.Type) bool {
 }
 
 // reachesKVMClient reports whether code of another package that gets a value of type t from pkg
-// can reach a client through it: t is one, or holds one in an element, a key, a field that
-// package can name (exported, or its own), or the result of a function. Not through interfaces:
-// a client converted to one fails rule 4 already.
+// can reach a client through it, or code here can hand one to code there through a value of
+// type t that package made: t is one, or holds one in an element, a key, a field that package can
+// name (exported, or its own), or a parameter or the result of a function. Not through
+// interfaces: a client converted to one fails rule 4 already.
 func reachesKVMClient(t types.Type, pkg *types.Package, seen map[types.Type]bool) bool {
 	t = types.Unalias(t)
 	if t == nil || seen[t] {
@@ -117,16 +137,136 @@ func reachesKVMClient(t types.Type, pkg *types.Package, seen map[types.Type]bool
 				return true
 			}
 		}
-	case *types.Signature:
-		return reaches(u.Results())
+	case *types.Signature: // a function it calls with a client, or one that yields a client
+		return reaches(u.Params()) || reaches(u.Results())
 	}
 	return false
 }
 
+// kvmStateWrites are the fields that decide whether the gate applies and what it lets pass, by
+// "Type.field", and the functions outside kvm_gate.go that may write them (see isWrite); "" is a
+// package-level initializer. Measured from the code: whatever else writes them fails rule 7.
+var kvmStateWrites = map[string][]string{
+	"Config.RecordAlways":     {"Load"}, // capture.record_always, read from the config file
+	"server.cfg":              {"New"},  // the config the server runs with
+	"server.kvm":              {"New"},  // the KVM manager
+	"kvmManager.recordAlways": {"New"},  // what newKVMEntry makes entries with
+	"kvmEntry.strict":         nil,      // only newKVMEntry
+	"kvmEntry.client":         {"kvmEntry.install", "kvmEntry.shut", "kvmManager.beginPower"},
+	"kvmEntry.handoff":        {"kvmEntry.install"}, // the client the recording shows
+	"kvmEntry.rec":            {"kvmEntry.setRec"},  // the recording input passes the gate of
+	"kvmEntry.live":           {"kvmEntry.setRec"},  // the same, without e.mu
+	"kvmHandoff.c":            {"newHandoff"},       // the client a handoff stands for
+	"kvmHandoff.fed":          {"newHandoff", "kvmHandoff.markFed"},
+	"kvmHandoff.fedOnce":      {"kvmHandoff.markFed"},
+	"recording.gate":          {"makeRecording"}, // the gate's state: only kvm_gate.go changes it
+	"recording.recorder":      {"makeRecording"}, // the file; endSwitch in kvm_gate.go switches it
+	"recording.mandatory":     {"kvmManager.startRecording"},
+	"recGate.halted":          nil,
+	"recGate.failed":          nil,
+	"recGate.inputOff":        nil,
+	"recGate.switching":       nil,
+	"recGate.changed":         nil,
+	"recGate.inputCtx":        nil,
+	"recGate.inputCancel":     nil,
+}
+
+// kvmStateCalls are the functions and methods that change what the gate trusts or read the
+// screen from the recording, by "Type.name", "name" or "pkg.Type.name" for another package, and
+// the functions outside kvm_gate.go that may call or take them.
+var kvmStateCalls = map[string][]string{
+	"newHandoff":             {"kvmEntry.install"},
+	"kvmHandoff.markFed":     {"kvmManager.startRecording", "kvmManager.feed"}, // the recording has a picture of the client
+	"kvmEntry.setRec":        {"kvmEntry.shut", "kvmManager.stopRecording", "server.kvmConnect", "server.kvmRecordStart"},
+	"recGate.init":           {"makeRecording"},
+	"recGate.signal":         nil,
+	"capture.Recorder.Offer": {"kvmManager.feed"},    // what the video shows
+	"capture.Recorder.Last":  {"recording.rollOver"}, // the last picture of the video, the first of the next file
+}
+
+// kvmStateTypes are the structs whose whole values must not be overwritten outside kvm_gate.go
+// (*p = T{…}, x.f = T{…}): that would reset their fields in kvmStateWrites.
+var kvmStateTypes = []string{"kvmEntry", "kvmHandoff", "kvmManager", "recording", "recGate", "server", "Config"}
+
+// isWrite reports whether e, a field selection or a field key, is written where it stands: the
+// left side of an assignment or ++/--, a range assignment, the operand of &, a key in a
+// composite literal, the channel of close, or the receiver of a method with a pointer receiver
+// other than Load (Store, Swap, init, Lock of the field itself, …).
+func isWrite(info *types.Info, e ast.Expr, parents []ast.Node) bool {
+	i := 1
+	for {
+		if p, ok := parent(parents, i).(*ast.ParenExpr); ok {
+			e, i = p, i+1
+			continue
+		}
+		break
+	}
+	switch p := parent(parents, i).(type) {
+	case *ast.AssignStmt:
+		return slices.Contains(p.Lhs, e)
+	case *ast.IncDecStmt:
+		return p.X == e
+	case *ast.RangeStmt:
+		return p.Tok == token.ASSIGN && (p.Key == e || p.Value == e)
+	case *ast.UnaryExpr:
+		return p.Op == token.AND && p.X == e
+	case *ast.KeyValueExpr:
+		_, lit := parent(parents, i+1).(*ast.CompositeLit)
+		return lit && p.Key == e
+	case *ast.CallExpr:
+		b, ok := info.Uses[identOf(p.Fun)].(*types.Builtin)
+		return ok && b.Name() == "close" && slices.Contains(p.Args, e)
+	case *ast.SelectorExpr:
+		sel := info.Selections[p]
+		if p.X != e || sel == nil || sel.Kind() != types.MethodVal || sel.Obj().Name() == "Load" {
+			return false
+		}
+		_, recvPtr := sel.Obj().(*types.Func).Signature().Recv().Type().(*types.Pointer)
+		_, xPtr := types.Unalias(sel.Recv()).Underlying().(*types.Pointer)
+		return recvPtr && !xPtr
+	}
+	return false
+}
+
+// identOf is e as an identifier, or nil.
+func identOf(e ast.Expr) *ast.Ident {
+	id, _ := ast.Unparen(e).(*ast.Ident)
+	return id
+}
+
+// objKey names a function, method or field o for kvmStateCalls and kvmStateWrites: "name",
+// "Type.name", with the package name in front for another package than pkg; owner maps fields
+// to the name of their struct.
+func objKey(o types.Object, pkg *types.Package, owner map[types.Object]string) string {
+	if o == nil {
+		return ""
+	}
+	key := o.Name()
+	if t, ok := owner[o]; ok {
+		key = t + "." + key
+	} else if f, ok := o.(*types.Func); ok && f.Signature().Recv() != nil {
+		rt := f.Signature().Recv().Type()
+		if p, ok := rt.(*types.Pointer); ok {
+			rt = p.Elem()
+		}
+		if n, ok := types.Unalias(rt).(*types.Named); ok {
+			key = n.Obj().Name() + "." + key
+		}
+	}
+	if o.Pkg() != nil && o.Pkg() != pkg {
+		key = o.Pkg().Name() + "." + key
+	}
+	return key
+}
+
+// kvmFeedCallees may get a function literal of kvmFeedFuncs that takes a picture with
+// SnapshotInto: they run it while the caller waits and keep nothing of it.
+var kvmFeedCallees = map[string]bool{"kvmManager.use": true}
+
 // directCall reports whether s is the function of a call, outside function literals or in ones
-// that are called or passed to a call right where they are written (not stored, returned or
-// sent), at any depth.
-func directCall(s *ast.SelectorExpr, parents []ast.Node) bool {
+// that are called right where they are written or passed to a function of kvmFeedCallees (not
+// stored, returned, sent or handed to other code), at any depth.
+func directCall(info *types.Info, pkg *types.Package, s *ast.SelectorExpr, parents []ast.Node) bool {
 	if call, ok := parent(parents, 1).(*ast.CallExpr); !ok || call.Fun != s {
 		return false
 	}
@@ -135,7 +275,25 @@ func directCall(s *ast.SelectorExpr, parents []ast.Node) bool {
 		if !ok {
 			continue
 		}
-		if c, ok := parents[i-1].(*ast.CallExpr); !ok || (c.Fun != lit && !slices.Contains(c.Args, ast.Expr(lit))) {
+		c, ok := parents[i-1].(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		if c.Fun == lit {
+			continue
+		}
+		var callee types.Object
+		switch f := ast.Unparen(c.Fun).(type) {
+		case *ast.Ident:
+			callee = info.Uses[f]
+		case *ast.SelectorExpr:
+			if sel := info.Selections[f]; sel != nil {
+				callee = sel.Obj()
+			} else {
+				callee = info.Uses[f.Sel]
+			}
+		}
+		if !slices.Contains(c.Args, ast.Expr(lit)) || !kvmFeedCallees[objKey(callee, pkg, nil)] {
 			return false
 		}
 	}
@@ -175,12 +333,14 @@ func funcKey(fd *ast.FuncDecl) string {
 //  1. a method of kvm.Client called or taken (a method value or expression; by its selection,
 //     so also through an embedded client), but for those in kvmOpenMethods anywhere and
 //     SnapshotInto in kvmFeedFuncs, there only as the function of a call, outside function
-//     literals or in ones called or passed to a call where they are written (see directCall);
+//     literals or in ones called where they are written or passed to kvmFeedCallees (see
+//     directCall);
 //  2. a function, method, variable or field of another package that a client can reach (see
 //     reachesKVMClient), referenced at all: through the parameters of a function (by its
-//     instantiated signature) or of a variable or field of a function type, the receiver of a
-//     method, or the type of a variable or field (a package variable, a channel, a field of a
-//     struct of that package); code there is not checked;
+//     instantiated signature) or of a variable or field of a function type, a result that takes
+//     a client (a function, channel, pointer, slice or map; a client itself is a source, not a
+//     sink), the receiver of a method, or the type of a variable or field (a package variable,
+//     a channel, a field of a struct of that package); code there is not checked;
 //  3. the gate and what decides about it: the types kvmInput and kvmEntry other than under a *
 //     (a literal, new, a value, a conversion), a composite literal of either (also an elided
 //     &T{…}), a value of either type, a conversion to either or a pointer to it, a field of
@@ -204,14 +364,21 @@ func funcKey(fd *ast.FuncDecl) string {
 //  6. an import of reflect or unsafe (ways around types), or of internal/redir or a package
 //     below it (a second redirection transport next to the KVM client);
 //
+// outside kvm_gate.go again:
+//
+//  7. a write of a field of kvmStateWrites (see isWrite) or a call or value of a function of
+//     kvmStateCalls in a function those lists do not name, and an overwrite of a whole value of
+//     kvmStateTypes (*p = T{…}, x.f = T{…});
+//
 // and one violation each if kvm_gate.go or kvmInput is missing, kvmInput is no struct, has no
 // field of type *kvm.Client, or embeds a field (its methods would bypass the gate's).
 func kvmGateViolations(fset *token.FileSet, files []*ast.File, pkg *types.Package, info *types.Info) []string {
-	return kvmGateViolationsWith(fset, files, pkg, info, kvmOpenMethods, kvmFeedFuncs)
+	return kvmGateViolationsWith(fset, files, pkg, info, kvmOpenMethods, kvmFeedFuncs, kvmStateWrites, kvmStateCalls)
 }
 
-// kvmGateViolationsWith is kvmGateViolations with the allow lists open and feed.
-func kvmGateViolationsWith(fset *token.FileSet, files []*ast.File, pkg *types.Package, info *types.Info, open, feed map[string]bool) []string {
+// kvmGateViolationsWith is kvmGateViolations with the allow lists open, feed, writes and calls.
+func kvmGateViolationsWith(fset *token.FileSet, files []*ast.File, pkg *types.Package, info *types.Info, open, feed map[string]bool,
+	writes, calls map[string][]string) []string {
 	var out []string
 	add := func(pos token.Pos, rule, format string, args ...any) {
 		out = append(out, fmt.Sprintf("%s: rule %s: %s", fset.Position(pos), rule, fmt.Sprintf(format, args...)))
@@ -289,6 +456,20 @@ func kvmGateViolationsWith(fset *token.FileSet, files []*ast.File, pkg *types.Pa
 	// type assertion, reflection in another package) a client; kvmInput, the gate, stops it.
 	wraps := func(t types.Type) bool {
 		return exposesKVMClient(t) || holdsType(t, isKVMClient, map[types.Type]bool{tn.Type(): true})
+	}
+	// Rule 7: the fields of kvmStateWrites, by object.
+	owner, stateFields := map[types.Object]string{}, map[types.Object]string{}
+	for _, name := range kvmStateTypes {
+		if tn, ok := pkg.Scope().Lookup(name).(*types.TypeName); ok {
+			if st, ok := tn.Type().Underlying().(*types.Struct); ok {
+				for f := range st.Fields() {
+					owner[f] = name
+					if _, ok := writes[name+"."+f.Name()]; ok {
+						stateFields[f] = name + "." + f.Name()
+					}
+				}
+			}
+		}
 	}
 	isGateOrPtr := func(t types.Type) bool {
 		if t == nil {
@@ -402,12 +583,23 @@ func kvmGateViolationsWith(fset *token.FileSet, files []*ast.File, pkg *types.Pa
 				// Rule 1.
 				if s, ok := e.(*ast.SelectorExpr); ok && sel != nil && isKVMClientMethod(sel.Obj()) {
 					name := s.Sel.Name
-					if !open[name] && (name != "SnapshotInto" || !feed[funcKey(enclosingDecl(parents))] || !directCall(s, parents)) {
+					if !open[name] && (name != "SnapshotInto" || !feed[funcKey(enclosingDecl(parents))] || !directCall(info, pkg, s, parents)) {
 						add(s.Sel.Pos(), "1", "the method %s of the KVM client outside %s", name, kvmGateFile)
 					}
 				}
 				// Rule 2.
 				reaches := func(t types.Type) bool { return reachesKVMClient(t, pkg, map[types.Type]bool{}) }
+				// sinkResults: a result of sig can take a client from here (a function, channel,
+				// pointer, slice or map of that package); a client itself (kvm.Dial, OpenKVM) is a
+				// source, not a sink.
+				sinkResults := func(sig *types.Signature) bool {
+					for v := range sig.Results().Variables() {
+						if !isKVMClient(v.Type()) && reaches(v.Type()) {
+							return true
+						}
+					}
+					return false
+				}
 				target := obj
 				if sel != nil {
 					target = sel.Obj()
@@ -423,6 +615,8 @@ func kvmGateViolationsWith(fset *token.FileSet, files []*ast.File, pkg *types.Pa
 						switch {
 						case reaches(sig.Params()):
 							why = "takes a KVM client"
+						case sinkResults(sig):
+							why = "returns something that takes a KVM client"
 						case sel != nil && sel.Kind() == types.MethodVal && reaches(sel.Recv()):
 							why = "has a receiver that holds a KVM client"
 						}
@@ -431,8 +625,10 @@ func kvmGateViolationsWith(fset *token.FileSet, files []*ast.File, pkg *types.Pa
 						if t != nil {
 							vt = t
 						}
-						if sig, ok := vt.Underlying().(*types.Signature); ok && reaches(sig.Params()) {
-							why = "takes a KVM client"
+						if sig, ok := vt.Underlying().(*types.Signature); ok {
+							if reaches(sig.Params()) || sinkResults(sig) {
+								why = "takes a KVM client or returns something that does"
+							}
 						} else if reaches(vt) {
 							why = "holds a KVM client"
 						}
@@ -462,6 +658,40 @@ func kvmGateViolationsWith(fset *token.FileSet, files []*ast.File, pkg *types.Pa
 				}
 				if call, ok := e.(*ast.CallExpr); ok && info.Types[call.Fun].IsType() && guardedType(info.Types[call.Fun].Type) != nil {
 					add(e.Pos(), "3", "a conversion to %s outside %s", info.Types[call.Fun].Type, kvmGateFile)
+				}
+			}
+
+			// Rule 7.
+			if !gateFile {
+				fk := funcKey(enclosingDecl(parents))
+				var field types.Object
+				switch x := e.(type) {
+				case *ast.SelectorExpr:
+					if sel != nil && sel.Kind() == types.FieldVal {
+						field = sel.Obj()
+					}
+				case *ast.Ident:
+					if kv, ok := parent(parents, 1).(*ast.KeyValueExpr); ok && kv.Key == x {
+						field = info.Uses[x]
+					}
+				}
+				if k, ok := stateFields[field]; ok && isWrite(info, e, parents) && !slices.Contains(writes[k], fk) {
+					add(e.Pos(), "7", "a write of %s, which the gate trusts, in %s", k, fk)
+				}
+				callee := obj
+				if sel != nil && sel.Kind() != types.FieldVal {
+					callee = sel.Obj()
+				}
+				if _, isFn := callee.(*types.Func); isFn && !(identOf(e) != nil && info.Defs[identOf(e)] != nil) {
+					k := objKey(callee, pkg, owner)
+					if allowed, ok := calls[k]; ok && !slices.Contains(allowed, fk) {
+						add(e.Pos(), "7", "%s, which changes what the gate trusts or reads the screen, in %s", k, fk)
+					}
+				}
+				if as, ok := parent(parents, 1).(*ast.AssignStmt); ok && slices.Contains(as.Lhs, e) && identOf(e) == nil {
+					if n, ok := types.Unalias(t).(*types.Named); ok && n.Obj().Pkg() == pkg && slices.Contains(kvmStateTypes, n.Obj().Name()) {
+						add(e.Pos(), "7", "a whole %s is overwritten in %s", n.Obj().Name(), fk)
+					}
 				}
 			}
 
@@ -804,13 +1034,41 @@ func TestKVMGateAllowListIsNeeded(t *testing.T) {
 		return out
 	}
 	for m := range kvmOpenMethods {
-		if v := kvmGateViolationsWith(fset, files, pkg, info, without(kvmOpenMethods, m), kvmFeedFuncs); len(v) == 0 {
+		if v := kvmGateViolationsWith(fset, files, pkg, info, without(kvmOpenMethods, m), kvmFeedFuncs, kvmStateWrites, kvmStateCalls); len(v) == 0 {
 			t.Errorf("the package does not use %s of the KVM client outside %s: remove it from kvmOpenMethods", m, kvmGateFile)
 		}
 	}
 	for f := range kvmFeedFuncs {
-		if v := kvmGateViolationsWith(fset, files, pkg, info, kvmOpenMethods, without(kvmFeedFuncs, f)); len(v) == 0 {
+		if v := kvmGateViolationsWith(fset, files, pkg, info, kvmOpenMethods, without(kvmFeedFuncs, f), kvmStateWrites, kvmStateCalls); len(v) == 0 {
 			t.Errorf("%s does not call SnapshotInto: remove it from kvmFeedFuncs", f)
+		}
+	}
+	// One place less in a list of rule 7.
+	less := func(m map[string][]string, k, fn string) map[string][]string {
+		out := maps.Clone(m)
+		out[k] = slices.DeleteFunc(slices.Clone(m[k]), func(s string) bool { return s == fn })
+		return out
+	}
+	for k, fns := range kvmStateWrites {
+		for _, fn := range fns {
+			if v := kvmGateViolationsWith(fset, files, pkg, info, kvmOpenMethods, kvmFeedFuncs, less(kvmStateWrites, k, fn), kvmStateCalls); len(v) == 0 {
+				t.Errorf("%s does not write %s: remove it from kvmStateWrites", fn, k)
+			}
+		}
+	}
+	for k, fns := range kvmStateCalls {
+		for _, fn := range fns {
+			if v := kvmGateViolationsWith(fset, files, pkg, info, kvmOpenMethods, kvmFeedFuncs, kvmStateWrites, less(kvmStateCalls, k, fn)); len(v) == 0 {
+				t.Errorf("%s does not call %s: remove it from kvmStateCalls", fn, k)
+			}
+		}
+	}
+	for k := range maps.Clone(kvmFeedCallees) {
+		delete(kvmFeedCallees, k)
+		v := kvmGateViolations(fset, files, pkg, info)
+		kvmFeedCallees[k] = true
+		if len(v) == 0 {
+			t.Errorf("no function literal with SnapshotInto is passed to %s: remove it from kvmFeedCallees", k)
 		}
 	}
 }

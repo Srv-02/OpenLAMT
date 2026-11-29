@@ -3,7 +3,7 @@ module github.com/Srv-02/openlamt
 go 1.27.4
 
 require (
-	fyne.io/fyne/v2 v2.8.2
+	fyne.io/fyne/v2 v2.8.3
 	github.com/device-management-toolkit/go-wsman-messages/v2 v2.51.2
 	// rpc-go v3.0.0-beta.86 (preview): the tag keeps the module path rpc-go/v2, so Go only
 	// accepts it as the pseudo-version of the tag's commit 85e0074587c3.

@@ -1,22 +1,16 @@
 package mcpserver
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
-	"io"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -35,7 +29,6 @@ import (
 const (
 	solGateFile     = "sol_gate.go"
 	solImportPath   = "github.com/Srv-02/openlamt/internal/sol"
-	solRedirPath    = "github.com/Srv-02/openlamt/internal/redir"
 	solGateTypeName = "solConn"
 )
 
@@ -72,72 +65,6 @@ func carriesSOLClient(t types.Type) bool {
 	return isSOLClient(t)
 }
 
-// holdsSOLClient reports whether t contains sol.Client anywhere: through pointers, elements,
-// keys, fields, parameters and results, interface methods and type sets, type arguments and the
-// underlying types of named types.
-func holdsSOLClient(t types.Type, seen map[types.Type]bool) bool {
-	t = types.Unalias(t)
-	if t == nil || seen[t] {
-		return false
-	}
-	seen[t] = true
-	if isSOLClient(t) {
-		return true
-	}
-	holds := func(x types.Type) bool { return holdsSOLClient(x, seen) }
-	switch t := t.(type) {
-	case *types.Pointer:
-		return holds(t.Elem())
-	case *types.Slice:
-		return holds(t.Elem())
-	case *types.Array:
-		return holds(t.Elem())
-	case *types.Chan:
-		return holds(t.Elem())
-	case *types.Map:
-		return holds(t.Key()) || holds(t.Elem())
-	case *types.Struct:
-		for f := range t.Fields() {
-			if holds(f.Type()) {
-				return true
-			}
-		}
-	case *types.Tuple:
-		for v := range t.Variables() {
-			if holds(v.Type()) {
-				return true
-			}
-		}
-	case *types.Signature:
-		return holds(t.Params()) || holds(t.Results())
-	case *types.Interface:
-		for m := range t.Methods() {
-			if holds(m.Type()) {
-				return true
-			}
-		}
-		for e := range t.EmbeddedTypes() {
-			if holds(e) {
-				return true
-			}
-		}
-	case *types.Union:
-		for i := range t.Len() {
-			if holds(t.Term(i).Type()) {
-				return true
-			}
-		}
-	case *types.Named:
-		for a := range t.TypeArgs().Types() {
-			if holds(a) {
-				return true
-			}
-		}
-		return holds(t.Underlying())
-	}
-	return false
-}
-
 // isSOLClientMethod reports whether f is a method of sol.Client.
 func isSOLClientMethod(o types.Object) bool {
 	f, ok := o.(*types.Func)
@@ -146,49 +73,6 @@ func isSOLClientMethod(o types.Object) bool {
 	}
 	recv := f.Signature().Recv()
 	return recv != nil && isSOLClient(recv.Type())
-}
-
-// inspectWithParents walks the whole of f; fn gets each node and the nodes above it.
-func inspectWithParents(f *ast.File, fn func(n ast.Node, parents []ast.Node)) {
-	var stack []ast.Node
-	ast.Inspect(f, func(n ast.Node) bool {
-		if n == nil {
-			stack = stack[:len(stack)-1]
-			return true
-		}
-		fn(n, stack)
-		stack = append(stack, n)
-		return true
-	})
-}
-
-// parent is the i-th node above n (1: the direct parent), or nil.
-func parent(parents []ast.Node, i int) ast.Node {
-	if len(parents) < i {
-		return nil
-	}
-	return parents[len(parents)-i]
-}
-
-// innermostFunc is the nearest *ast.FuncDecl or *ast.FuncLit above a node, or nil.
-func innermostFunc(parents []ast.Node) ast.Node {
-	for i := len(parents) - 1; i >= 0; i-- {
-		switch parents[i].(type) {
-		case *ast.FuncDecl, *ast.FuncLit:
-			return parents[i]
-		}
-	}
-	return nil
-}
-
-// enclosingDecl is the *ast.FuncDecl above a node, or nil.
-func enclosingDecl(parents []ast.Node) *ast.FuncDecl {
-	for _, p := range parents {
-		if fd, ok := p.(*ast.FuncDecl); ok {
-			return fd
-		}
-	}
-	return nil
 }
 
 // gateMethod is the name of the method of *solConn that fd declares, or "".
@@ -204,153 +88,6 @@ func gateMethod(fd *ast.FuncDecl) string {
 		return ""
 	}
 	return fd.Name.Name
-}
-
-// isCallOf reports whether fun, the function of a call, is the method of name on a receiver of
-// type *<recv> declared in pkg (by its selection, not by its name alone).
-func isCallOf(info *types.Info, pkg *types.Package, fun ast.Expr, recv, name string) bool {
-	sel, ok := fun.(*ast.SelectorExpr)
-	if !ok {
-		return false
-	}
-	s := info.Selections[sel]
-	if s == nil || s.Kind() != types.MethodVal || s.Obj().Name() != name {
-		return false
-	}
-	r := s.Obj().(*types.Func).Signature().Recv()
-	if r == nil {
-		return false
-	}
-	p, ok := r.Type().(*types.Pointer)
-	if !ok {
-		return false
-	}
-	n, ok := p.Elem().(*types.Named)
-	return ok && n.Obj().Pkg() == pkg && n.Obj().Name() == recv
-}
-
-// convTargets are the types that e, a value, is assigned to by its place in the code: a
-// parameter, a variable, a result, an element, a conversion. nil where it is not assigned.
-func convTargets(info *types.Info, e ast.Expr, parents []ast.Node) []types.Type {
-	typeOf := func(x ast.Expr) types.Type {
-		if tv, ok := info.Types[x]; ok {
-			return tv.Type
-		}
-		if id, ok := x.(*ast.Ident); ok && info.Defs[id] != nil {
-			return info.Defs[id].Type()
-		}
-		return nil
-	}
-	_, multi := typeOf(e).(*types.Tuple)
-	tupleTypes := func(t *types.Tuple) []types.Type {
-		var out []types.Type
-		for v := range t.Variables() {
-			out = append(out, v.Type())
-		}
-		return out
-	}
-	switch p := parent(parents, 1).(type) {
-	case *ast.CallExpr:
-		i := slices.Index(p.Args, e)
-		if i < 0 {
-			return nil
-		}
-		tv := info.Types[p.Fun]
-		if tv.IsType() {
-			return []types.Type{tv.Type}
-		}
-		sig, ok := types.Unalias(tv.Type).Underlying().(*types.Signature)
-		if !ok {
-			return nil
-		}
-		if multi {
-			return tupleTypes(sig.Params())
-		}
-		n := sig.Params().Len()
-		switch {
-		case sig.Variadic() && i >= n-1 && !p.Ellipsis.IsValid():
-			return []types.Type{sig.Params().At(n - 1).Type().(*types.Slice).Elem()}
-		case i < n:
-			return []types.Type{sig.Params().At(i).Type()}
-		}
-	case *ast.AssignStmt:
-		i := slices.Index(p.Rhs, e)
-		if i < 0 {
-			return nil
-		}
-		if multi {
-			var out []types.Type
-			for _, l := range p.Lhs {
-				out = append(out, typeOf(l))
-			}
-			return out
-		}
-		if i < len(p.Lhs) {
-			return []types.Type{typeOf(p.Lhs[i])}
-		}
-	case *ast.ValueSpec:
-		if p.Type != nil && slices.Contains(p.Values, e) {
-			return []types.Type{typeOf(p.Type)}
-		}
-	case *ast.ReturnStmt:
-		var sig *types.Signature
-		switch fn := innermostFunc(parents).(type) {
-		case *ast.FuncDecl:
-			sig, _ = info.Defs[fn.Name].Type().(*types.Signature)
-		case *ast.FuncLit:
-			sig, _ = typeOf(fn).(*types.Signature)
-		}
-		if sig == nil {
-			return nil
-		}
-		if multi {
-			return tupleTypes(sig.Results())
-		}
-		if i := slices.Index(p.Results, e); i >= 0 && i < sig.Results().Len() {
-			return []types.Type{sig.Results().At(i).Type()}
-		}
-	case *ast.SendStmt:
-		if p.Value == e {
-			if ch, ok := typeOf(p.Chan).Underlying().(*types.Chan); ok {
-				return []types.Type{ch.Elem()}
-			}
-		}
-	case *ast.KeyValueExpr:
-		if lit, ok := parent(parents, 2).(*ast.CompositeLit); ok && p.Value == e {
-			switch u := typeOf(lit).Underlying().(type) {
-			case *types.Struct:
-				if k, ok := p.Key.(*ast.Ident); ok {
-					for f := range u.Fields() {
-						if f.Name() == k.Name {
-							return []types.Type{f.Type()}
-						}
-					}
-				}
-			case *types.Map:
-				return []types.Type{u.Elem()}
-			case *types.Slice:
-				return []types.Type{u.Elem()}
-			case *types.Array:
-				return []types.Type{u.Elem()}
-			}
-		}
-	case *ast.CompositeLit:
-		i := slices.Index(p.Elts, e)
-		if i < 0 {
-			return nil
-		}
-		switch u := typeOf(p).Underlying().(type) {
-		case *types.Struct:
-			if i < u.NumFields() {
-				return []types.Type{u.Field(i).Type()}
-			}
-		case *types.Slice:
-			return []types.Type{u.Elem()}
-		case *types.Array:
-			return []types.Type{u.Elem()}
-		}
-	}
-	return nil
 }
 
 // solGateViolations returns every place in the type-checked package (files, pkg, info) where
@@ -392,7 +129,7 @@ func solGateViolations(fset *token.FileSet, files []*ast.File, pkg *types.Packag
 	}
 	for _, f := range files {
 		for _, imp := range f.Imports {
-			if p, _ := strconv.Unquote(imp.Path.Value); p == "reflect" || p == "unsafe" || p == solRedirPath || strings.HasPrefix(p, solRedirPath+"/") {
+			if p, _ := strconv.Unquote(imp.Path.Value); p == "reflect" || p == "unsafe" || p == redirImportPath || strings.HasPrefix(p, redirImportPath+"/") {
 				add(imp.Pos(), "6", "import of %s", p)
 			}
 		}
@@ -400,7 +137,7 @@ func solGateViolations(fset *token.FileSet, files []*ast.File, pkg *types.Packag
 
 	for id, inst := range info.Instances {
 		for a := range inst.TypeArgs.Types() {
-			if holdsSOLClient(a, map[types.Type]bool{}) {
+			if holdsType(a, isSOLClient, map[types.Type]bool{}) {
 				add(id.Pos(), "7", "the generic instance %s has the raw client in its type argument %s", id.Name, a)
 				break
 			}
@@ -696,114 +433,11 @@ func solGateViolations(fset *token.FileSet, files []*ast.File, pkg *types.Packag
 	return out
 }
 
-// solList is what one go command call reports: the export data of the packages the package under
-// test needs, and the files of that package for the current build context.
-type solList struct {
-	exports map[string]string
-	files   []string
-}
-
-var (
-	solListMu   sync.Mutex
-	solListDone *solList
-)
-
-// solGoList asks the go command for export data (the type check of the real package then reads
-// compiled packages, not their source) and for the package's GoFiles, which honour build
-// constraints. internal/redir is listed explicitly: snippet R1 imports it, even if the package
-// ever stops depending on it. The call ends with the test deadline, so a hang fails with a message.
-func solGoList(t *testing.T) (*solList, error) {
-	solListMu.Lock()
-	defer solListMu.Unlock()
-	if solListDone != nil {
-		return solListDone, nil
-	}
-	gocmd := "go"
-	if root := os.Getenv("GOROOT"); root != "" {
-		gocmd = filepath.Join(root, "bin", "go")
-	}
-	limit := 5 * time.Minute
-	if d, ok := t.Deadline(); ok {
-		limit = time.Until(d)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, gocmd, "list", "-export", "-deps",
-		"-f", "{{.ImportPath}}={{.Export}}{{if not .DepOnly}}\t{{join .GoFiles \",\"}}{{end}}", ".", solRedirPath)
-	out, err := cmd.Output()
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("go list -export did not finish within %v: %w", limit, ctx.Err())
-		}
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return nil, fmt.Errorf("go list -export: %w: %s", err, ee.Stderr)
-		}
-		return nil, fmt.Errorf("go list -export: %w", err)
-	}
-	l := &solList{exports: map[string]string{}}
-	for line := range strings.Lines(string(out)) {
-		line = strings.TrimRight(line, "\r\n")
-		line, files, hasFiles := strings.Cut(line, "\t")
-		if k, v, ok := strings.Cut(line, "="); ok && v != "" {
-			l.exports[k] = v
-		}
-		// only the first listed package without DepOnly is the package under test
-		if hasFiles && l.files == nil && strings.HasPrefix(line, "github.com/Srv-02/openlamt/internal/mcpserver=") {
-			l.files = strings.Split(files, ",")
-		}
-	}
-	solListDone = l
-	return l, nil
-}
-
-// solImporter imports compiled packages; fake, if set, takes the place of package sol.
-type solImporter struct {
-	gc   types.Importer
-	fake *types.Package
-}
-
-func (i solImporter) Import(path string) (*types.Package, error) {
-	if path == solImportPath && i.fake != nil {
-		return i.fake, nil
-	}
-	return i.gc.Import(path)
-}
-
-func newSOLImporter(t *testing.T, fset *token.FileSet) solImporter {
-	t.Helper()
-	list, err := solGoList(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-	exports := list.exports
-	return solImporter{gc: importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
-		p, ok := exports[path]
-		if !ok {
-			return nil, fmt.Errorf("no export data for %s", path)
-		}
-		return os.Open(p)
-	})}
-}
-
-// checkSOLPackage type-checks files as package mcpserver.
-func checkSOLPackage(t *testing.T, fset *token.FileSet, files []*ast.File, imp types.Importer) (*types.Package, *types.Info) {
-	t.Helper()
-	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{},
-		Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{},
-		Instances: map[*ast.Ident]types.Instance{}}
-	pkg, err := (&types.Config{Importer: imp}).Check("github.com/Srv-02/openlamt/internal/mcpserver", fset, files, info)
-	if err != nil {
-		t.Fatalf("type check: %v", err)
-	}
-	return pkg, info
-}
-
 // TestSOLInputOnlyThroughTheGate: in the package code, a raw *sol.Client exists only in
 // sol_gate.go, and only solConn.send writes to it.
 func TestSOLInputOnlyThroughTheGate(t *testing.T) {
 	start := time.Now()
-	list, err := solGoList(t)
+	list, err := gateGoList(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -823,7 +457,7 @@ func TestSOLInputOnlyThroughTheGate(t *testing.T) {
 		}
 		files = append(files, f)
 	}
-	pkg, info := checkSOLPackage(t, fset, files, newSOLImporter(t, fset))
+	pkg, info := checkGatePackage(t, fset, files, newGateImporter(t, fset))
 	for _, v := range solGateViolations(fset, files, pkg, info) {
 		t.Error(v)
 	}
@@ -861,12 +495,12 @@ func (t *solTranscript) input(p []byte, write func([]byte) (int, error)) (int, e
 func solGateCheck(t *testing.T, srcs map[string]string) []string {
 	t.Helper()
 	fset := token.NewFileSet()
-	imp := newSOLImporter(t, fset)
+	imp := newGateImporter(t, fset)
 	sf, err := parser.ParseFile(fset, "sol/sol.go", fakeSOLSrc, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if imp.fake, err = (&types.Config{Importer: imp}).Check(solImportPath, fset, []*ast.File{sf}, nil); err != nil {
+	if imp.fake[solImportPath], err = (&types.Config{Importer: imp}).Check(solImportPath, fset, []*ast.File{sf}, nil); err != nil {
 		t.Fatal(err)
 	}
 	srcs["support.go"] = supportSrc
@@ -884,7 +518,7 @@ func solGateCheck(t *testing.T, srcs map[string]string) []string {
 		}
 		files = append(files, f)
 	}
-	pkg, info := checkSOLPackage(t, fset, files, imp)
+	pkg, info := checkGatePackage(t, fset, files, imp)
 	return solGateViolations(fset, files, pkg, info)
 }
 

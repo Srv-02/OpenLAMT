@@ -54,9 +54,10 @@ func (s readSignal) Read(p []byte) (int, error) {
 }
 
 // sync orders what the test goroutine did so far before what the terminal loop does after its
-// next read. The test driver runs fyne.Do inline, so the loop's goroutine stands in for the Fyne
-// thread; without this the race detector cannot see that a device message the test sends
-// (through the kernel) comes after the test's own reads of the window state.
+// next read. fyne-io/terminal reads and parses the device output on its own goroutine, outside
+// fyne.Do, and hands only its TextGrid changes to fyne.Do, so the callback queue does not order
+// that goroutine after the test. With sync the race detector sees that a device message the
+// test sends (through the kernel) comes after the test's own reads of the window state.
 func (h *consoleHarness) sync() {
 	h.gate.Lock()
 	h.gate.Unlock()

@@ -330,8 +330,8 @@ func (d *DeviceWindow) kvmOpened(c *kvm.Client, err error) {
 	case err == nil && (d.closed || d.aborted):
 		go c.Close()
 	case err == nil:
-		// Controls first, the frame loop last: in production both run on the Fyne thread, in
-		// tests the loop goroutine must not touch the window while this function still does.
+		// Controls first, the frame loop last: the loop goroutine starts with the session fully
+		// set up, and its callbacks (frames, kvmEnded) run on the Fyne thread after this one.
 		d.kvmClient = c
 		d.kvmStatus.SetText("")
 		d.setKVMControls()

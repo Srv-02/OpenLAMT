@@ -14,9 +14,10 @@ import (
 	"github.com/Srv-02/openlamt/internal/kvm/kvmtest"
 )
 
-// The test driver runs fyne.Do on the calling goroutine, so the reconnect goroutines and the
-// test do not share a Fyne thread. These tests therefore read window state only through
-// snapshots taken inside onKVMChanged, and act only when no session event is in flight.
+// A reconnect runs as several fyne.Do callbacks (kvmEnded, the delayed connect, kvmOpened),
+// and the test goroutine runs them inside its waits, so one wait may pass more than one step.
+// These tests therefore read window state through snapshots taken inside onKVMChanged, one per
+// step, and act only when no session event is in flight.
 
 // setReconnect shortens the MeshCommander reconnect constants for one test.
 func setReconnect(t *testing.T, minUptime, delay time.Duration) {

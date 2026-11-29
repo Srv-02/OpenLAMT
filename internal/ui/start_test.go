@@ -43,7 +43,7 @@ func newStart(t *testing.T) *startHarness {
 	mgr := favorites.NewManager(favorites.NewStore(filepath.Join(t.TempDir(), "favorites.json")), h.keys)
 	h.s = newStartWindow(a, mgr, h.keys, session.ConnectFake(h.dev), func(s *StartWindow) {
 		// The background probe would dial the fake on its own goroutine; status_probe_test.go
-		// covers it. The keychain lookup runs inline, so no goroutine touches the window.
+		// covers it. The keychain lookup answers at once, so the tests need not wait for it.
 		s.prober.Stop()
 		s.lookupPassword = func(host, user string, answer func(bool)) {
 			pw, err := h.keys.Get(host, user)
@@ -590,8 +590,8 @@ func openFakeDevice(t *testing.T, h *startHarness, host string, dev *session.Fak
 	if err != nil {
 		t.Fatal(err)
 	}
-	// addDevice instead of showDevice: a running poller would render on its own goroutine,
-	// which the test driver (fyne.Do runs inline) cannot serialize with this test.
+	// addDevice instead of showDevice: without a running poller no status reads reach the
+	// window while the test waits, so it shows only what the test does.
 	d := h.s.addDevice(sess, st, host)
 	if h.s.open[deviceKey(host, "admin")] != d {
 		t.Fatal("device window not registered")

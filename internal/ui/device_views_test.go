@@ -19,13 +19,11 @@ import (
 // KVM like the former KVM button, in the Console view it only switches the view.
 func tapKVM(d *DeviceWindow) { d.viewSwitch.Tap(viewKVM) }
 
-// viewsOnly keeps the work that the Console view and the Manage sidebar start in the background
-// out of tests of the views alone: no console connect (console_test.go tests it) and no results
-// or clock of device management (device_manage_test.go). That work runs on its own goroutines;
-// its fyne.Do callbacks run on the test goroutine inside the wait helpers, so they would lay out the SOL question or the
-// hardware page in the middle of a wait while the test goes on with the window. Fyne keeps the theme of every
-// ThemeOverride layout in one global stack, so two layouts at once can read a nil theme and
-// panic; the full screen content holds ThemeOverrides since it shows both stages.
+// viewsOnly scopes tests of the views alone: the work that the Console view and the Manage
+// sidebar start in the background stays out, so no console connect (console_test.go tests it)
+// and no results or clock of device management (device_manage_test.go). That work reports
+// through fyne.Do, so its callbacks would run inside the waits of these tests and lay out the
+// SOL question or the hardware page while the test checks the views.
 func viewsOnly(d *DeviceWindow) {
 	d.onConsoleSelected = nil
 	d.onManager = func(m *manager) {

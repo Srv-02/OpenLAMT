@@ -70,13 +70,27 @@ func (s *server) callState(tool string, in any, fav favorites.Favorite) string {
 
 // callKey names the call of tool with the decoded input in, for bindState: the tool name and the
 // input as JSON. The input is the struct the SDK decoded from the arguments, never filled from
-// server state, so both rounds of a question give the same key.
+// server state, so both rounds of a question give the same key. The deliberate exception is
+// withState: server state that the question shows and the call acts on is bound with the input,
+// so a change of it between the rounds gets the stale-call refusal.
 func callKey(tool string, in any) string {
 	b, err := json.Marshal(in)
 	if err != nil {
 		panic(err) // the inputs are plain structs
 	}
 	return tool + "\x00" + string(b)
+}
+
+// staleChange refuses an answer that was given for another change (see confirmChange).
+const staleChange = "The arguments of the call or the favorite changed while the question was open, so the answer was for another change. " +
+	"Nothing was sent to the device; call the tool again."
+
+// withState is the input of a call with server state that its question shows and that the call
+// acts on, such as the keyboard layout kvm_type_text resolved (#219). Passed to callKey in
+// place of the input, it binds the answer to both.
+type withState struct {
+	Input any    `json:"input"`
+	State string `json:"state"`
 }
 
 // confirmChange asks the person in the MCP client before c, as the app does: orange and red
@@ -93,7 +107,7 @@ func (s *server) confirmChange(req *mcp.CallToolRequest, c change, fav favorites
 	if !risky && !c.noTLS && !s.cfg.RequireClientConfirmation {
 		return nil, nil
 	}
-	msg := fmt.Sprintf("The AI agent asks OpenLAMT to %s on device %q (%s).", c.what, fav.DisplayName(), fav.Host)
+	msg := fmt.Sprintf("On device %q (%s), the AI agent asks OpenLAMT to %s.", fav.DisplayName(), fav.Host, c.what)
 	if c.warning != "" {
 		msg += "\n\nWarning (" + levelName(c.level) + " in the OpenLAMT app): " + c.warning
 	}
@@ -101,9 +115,7 @@ func (s *server) confirmChange(req *mcp.CallToolRequest, c change, fav favorites
 		msg += "\n\n" + n
 	}
 	msg += "\n\nAllow it?"
-	q := question{message: msg, state: s.callState(c.tool, c.in, fav), risk: risky, noTLS: c.noTLS,
-		stale: "The arguments of the call or the favorite changed while the question was open, so the answer was for another change. " +
-			"Nothing was sent to the device; call the tool again."}
+	q := question{message: msg, state: s.callState(c.tool, c.in, fav), risk: risky, noTLS: c.noTLS, stale: staleChange}
 	if risky {
 		q.title = fmt.Sprintf("I understand the risk for %q (%s)", fav.DisplayName(), fav.Host)
 	}

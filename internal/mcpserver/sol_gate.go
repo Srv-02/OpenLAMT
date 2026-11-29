@@ -25,8 +25,8 @@ import (
 // not keep it, are the trusted base; review them as part of the gate.
 
 // solOpener opens a SOL session to the host and user of fav with the consent code (may be
-// empty). agreed: the person in the MCP client agreed to turn SOL on (see server.mayEnable).
-type solOpener func(ctx context.Context, fav favorites.Favorite, code consentCode, agreed bool) (*solConn, []string, error)
+// empty). agreed: what the person in the MCP client agreed to turn on (see server.mayEnable).
+type solOpener func(ctx context.Context, fav favorites.Favorite, code consentCode, agreed grant) (*solConn, []string, error)
 
 // solConn is the SOL session of an entry. Only this file touches its fields
 // (TestSOLInputOnlyThroughTheGate); input reaches the device through send alone.
@@ -49,7 +49,7 @@ func newSOLConn(c *sol.Client, t *solTranscript, strict bool, device string) *so
 // session is closed again; the SOL client has its own socket. Under capture.record_always the
 // transcript starts first, before the device is touched: without it no session opens, and a
 // session that does not open removes its new file again.
-func (s *server) openSOL(ctx context.Context, fav favorites.Favorite, code consentCode, agreed bool) (*solConn, []string, error) {
+func (s *server) openSOL(ctx context.Context, fav favorites.Favorite, code consentCode, agreed grant) (*solConn, []string, error) {
 	var t *solTranscript
 	if s.cfg.RecordAlways {
 		var err error

@@ -265,7 +265,7 @@ func TestSecretTextNeedsTheConfirmedSession(t *testing.T) {
 			_ = e.client.Close()
 			e.mu.Unlock()
 			d.accept()
-			if err := h.srv.s.sol.connect(context.Background(), h.favs[0], "", false, func(*solEntry, bool) error { return nil }); err != nil {
+			if err := h.srv.s.sol.connect(context.Background(), h.favs[0], "", grantNone, func(*solEntry, bool) error { return nil }); err != nil {
 				t.Error(err)
 			}
 		}

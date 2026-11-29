@@ -102,6 +102,8 @@ func TestEveryAnswerIsBoundToItsCall(t *testing.T) {
 				t.Fatalf("power actions after refused answers: %v", pw)
 			}
 
+			// Each refused answer used up its question (#221): the asked call needs a new one.
+			state = h.question(c.tool, c.asked)
 			if text, isErr := h.answer(c.tool, c.asked, state); isErr {
 				t.Fatalf("the asked call: %q", text)
 			}
@@ -145,6 +147,7 @@ func TestSecretAnswerIsBoundToItsText(t *testing.T) {
 			if name == "kvm_type_text" && received() != 0 {
 				t.Fatal("typed with an answer for another text")
 			}
+			state = h.question(name, asked) // the refused answer used up its question (#221)
 			if text, isErr := h.answer(name, asked, state); isErr {
 				t.Fatalf("the asked text: %q", text)
 			}
@@ -213,6 +216,8 @@ func TestMediaAnswersAreBoundToTheirTool(t *testing.T) {
 		t.Fatal("the boot option was set after a refused answer")
 	}
 
+	// The refused answers used up their questions (#221): each call asks again.
+	nextState, nowState = h.question("media_boot_next", next), h.question("boot_from_iso", now)
 	if text, isErr := h.answer("media_boot_next", next, nextState); isErr {
 		t.Fatalf("media_boot_next: %q", text)
 	}

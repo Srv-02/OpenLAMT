@@ -4,7 +4,8 @@ import "github.com/Srv-02/openlamt/internal/amt"
 
 // FakeRedirection is the redirection state of a Fake for OpenKVM, OpenSOL and OpenIDER. The
 // zero value has everything on. A feature that is off is switched on (and listed in Enabled)
-// like *amt.Device does, unless the last ConnectFake config has NeverEnable: then the Open
+// like *amt.Device does, unless the last ConnectFake config has NeverEnable (or, for the
+// listener, NeverEnableListener): then the Open
 // call fails with *amt.RedirectionOffError and nothing changes. Set the Off fields before the
 // server starts; the Fake reads and writes the struct under its mutex.
 type FakeRedirection struct {
@@ -23,14 +24,19 @@ func (f *Fake) RedirectionEnabled() []string {
 }
 
 // enableRedirection switches the listener and then feature ("KVM", "SOL" or "IDE-R") on when
-// they are off, or refuses with *amt.RedirectionOffError when the last config has NeverEnable.
+// they are off, or refuses with *amt.RedirectionOffError when the last config has NeverEnable
+// (for the listener also NeverEnableListener).
 func (f *Fake) enableRedirection(feature string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	r := f.Redirection()
-	never := len(f.configs) > 0 && f.configs[len(f.configs)-1].NeverEnable
+	var cfg amt.Config
+	if len(f.configs) > 0 {
+		cfg = f.configs[len(f.configs)-1]
+	}
+	never := cfg.NeverEnable
 	if r.ListenerOff {
-		if never {
+		if never || cfg.NeverEnableListener {
 			return &amt.RedirectionOffError{Feature: "redirection"}
 		}
 		r.ListenerOff = false

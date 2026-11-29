@@ -99,7 +99,7 @@ func (s *server) solConnect(ctx context.Context, req *mcp.CallToolRequest, in kv
 	if err != nil {
 		return nil, solConnectOutput{}, err
 	}
-	agreed, err := s.enableAnswered(req, fav, "sol_connect", in)
+	agreed, err := s.enableAnswered(req, fav, "sol_connect", in, "SOL")
 	if err != nil {
 		return nil, solConnectOutput{}, err
 	}
@@ -115,7 +115,10 @@ func (s *server) solConnect(ctx context.Context, req *mcp.CallToolRequest, in kv
 		return nil
 	})
 	var off *amt.RedirectionOffError
-	if !agreed && s.enableAsks() && errors.As(err, &off) {
+	if s.enableAsks() && errors.As(err, &off) {
+		if agreed != grantNone { // only grantFeature stops at the port
+			return nil, solConnectOutput{}, errPortTurnedOff(fav, "Serial over LAN (SOL)", "sol_connect")
+		}
 		res, err := s.confirmEnable(req, fav, "sol_connect", in, "Serial over LAN (SOL)", off.Feature)
 		return res, solConnectOutput{}, err
 	}

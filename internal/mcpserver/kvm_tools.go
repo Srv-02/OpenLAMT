@@ -40,7 +40,11 @@ const (
 // amt.ErrConsentRequired before it shows a code. The WS-Man session is closed again; the KVM
 // client has its own socket.
 func (s *server) openKVM(ctx context.Context, fav favorites.Favorite, o kvmOpen) (*kvm.Client, []string, error) {
-	sess, _, warnings, err := s.openFavEnable(ctx, fav, !o.passive && s.mayEnable(o.agreed))
+	enable := grantNone
+	if !o.passive {
+		enable = s.mayEnable(o.agreed)
+	}
+	sess, _, warnings, err := s.openFavEnable(ctx, fav, enable)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -201,28 +205,49 @@ func (s *server) enableAsks() bool {
 	return s.cfg.Enabled(GroupSettings) && s.cfg.RequireClientConfirmation
 }
 
-// enableAnswered checks the answer to the question of confirmEnable that req carries, if any:
-// agreed true for an accepted one.
-func (s *server) enableAnswered(req *mcp.CallToolRequest, fav favorites.Favorite, tool string, in any) (agreed bool, err error) {
-	if _, ok := req.Params.InputResponses[confirmKey]; !ok || !s.enableAsks() {
-		return false, nil
+// enableAnswered checks the answer to the question of confirmEnable that req carries, if any,
+// and returns what the person agreed to turn on: the redirection port and the feature when the
+// question was about the port, else only the feature (off, the amt name of the call's feature:
+// "KVM" or "SOL"). Without an answer it is grantNone (#223).
+func (s *server) enableAnswered(req *mcp.CallToolRequest, fav favorites.Favorite, tool string, in any, off string) (grant, error) {
+	if !s.enableAsks() {
+		return grantNone, nil
 	}
-	if _, err := s.confirmEnable(req, fav, tool, in, "", ""); err != nil {
-		return false, err
+	i, answered, err := s.checkAnswer(req, staleChange, s.enableState(fav, tool, in, "redirection"), s.enableState(fav, tool, in, off))
+	switch {
+	case !answered:
+		return grantNone, nil
+	case err != nil:
+		return grantNone, err
+	case i == 0:
+		return grantAll, nil
 	}
-	return true, nil
+	return grantFeature, nil
+}
+
+// enableState is what the question of confirmEnable is bound to: the call and what the first
+// try found off, so the answer turns on only what the question named (#223).
+func (s *server) enableState(fav favorites.Favorite, tool string, in any, off string) string {
+	return s.callState(tool, withState{Input: in, State: "off " + off}, fav)
 }
 
 // confirmEnable asks before kvm_connect or sol_connect turns feature on, which off (the
 // Feature of the *amt.RedirectionOffError of the first try) found off: the question of
-// set_remote_features, bound to the call and the favorite.
+// set_remote_features, bound to the call, what is off and the favorite (enableState).
 func (s *server) confirmEnable(req *mcp.CallToolRequest, fav favorites.Favorite, tool string, in any, feature, off string) (*mcp.CallToolResult, error) {
-	what := "turn " + feature + " on"
+	what := "turn on " + feature + ", which is off on the device (this changes a device setting that stays on)"
 	if off == "redirection" {
-		what = "turn on the redirection port (needed for KVM, Serial over LAN and IDE-R), and " + feature + " if it is off too"
+		what = "turn on the redirection port (needed for KVM, Serial over LAN and IDE-R), which is off on the device, and " + feature +
+			" too if " + feature + " is off (this changes device settings that stay on)"
 	}
-	what += " (it is off on the device; this changes a device setting, and it stays on)"
-	return s.confirmChange(req, change{tool: tool, in: in, what: what}, fav, "")
+	return s.confirmChange(req, change{tool: tool, in: withState{Input: in, State: "off " + off}, what: what}, fav, "")
+}
+
+// errPortTurnedOff refuses kvm_connect or sol_connect (tool) whose answer agreed to turn only
+// feature on, when the redirection port was turned off while the question was open (#223).
+func errPortTurnedOff(fav favorites.Favorite, feature, tool string) error {
+	return refuse("The redirection port of %q was turned off while the question was open, and the answer agreed only to turn %s on. "+
+		"Nothing was turned on; call %s again to be asked about both.", fav.DisplayName(), feature, tool)
 }
 
 func (s *server) kvmConnect(ctx context.Context, req *mcp.CallToolRequest, in kvmConnectInput, rec *record) (*mcp.CallToolResult, kvmConnectOutput, error) {
@@ -238,7 +263,7 @@ func (s *server) kvmConnect(ctx context.Context, req *mcp.CallToolRequest, in kv
 	if err != nil {
 		return nil, kvmConnectOutput{}, err
 	}
-	agreed, err := s.enableAnswered(req, fav, "kvm_connect", in)
+	agreed, err := s.enableAnswered(req, fav, "kvm_connect", in, "KVM")
 	if err != nil {
 		return nil, kvmConnectOutput{}, err
 	}
@@ -278,7 +303,10 @@ func (s *server) kvmConnect(ctx context.Context, req *mcp.CallToolRequest, in kv
 		return nil
 	})
 	var off *amt.RedirectionOffError
-	if !agreed && s.enableAsks() && errors.As(err, &off) {
+	if s.enableAsks() && errors.As(err, &off) {
+		if agreed != grantNone { // only grantFeature stops at the port
+			return nil, kvmConnectOutput{}, errPortTurnedOff(fav, "KVM", "kvm_connect")
+		}
 		res, err := s.confirmEnable(req, fav, "kvm_connect", in, "KVM", off.Feature)
 		return res, kvmConnectOutput{}, err
 	}
@@ -583,6 +611,26 @@ const (
 	wheelDown kvm.Button = 1 << 4
 )
 
+// mouseWhat describes the mouse call in, with point (where x and y are) after the coordinates
+// when it is not empty.
+func mouseWhat(in mouseInput, point string) string {
+	what := fmt.Sprintf("%s at %d,%d", in.Action, in.X, in.Y)
+	if point != "" {
+		what += " " + point
+	}
+	switch in.Action {
+	case "click", "double_click", "down", "up":
+		name := in.Button
+		if name == "" {
+			name = "left"
+		}
+		what += " (" + name + " button)"
+	case "scroll":
+		what += fmt.Sprintf(" (%d)", in.Amount)
+	}
+	return what
+}
+
 func (s *server) kvmMouse(ctx context.Context, req *mcp.CallToolRequest, in mouseInput, rec *record) (*mcp.CallToolResult, mouseOutput, error) {
 	rec.device = in.Device
 	switch in.Action {
@@ -600,28 +648,29 @@ func (s *server) kvmMouse(ctx context.Context, req *mcp.CallToolRequest, in mous
 	if in.Action == "scroll" && (in.Amount == 0 || in.Amount > maxScrollClick || in.Amount < -maxScrollClick) {
 		return nil, mouseOutput{}, refuse("scroll needs amount between -%d and %d, not 0 (positive scrolls down).", maxScrollClick, maxScrollClick)
 	}
-	what := fmt.Sprintf("%s at %d,%d", in.Action, in.X, in.Y)
-	switch in.Action {
-	case "click", "double_click", "down", "up":
-		name := in.Button
-		if name == "" {
-			name = "left"
-		}
-		what += " (" + name + " button)"
-	case "scroll":
-		what += fmt.Sprintf(" (%d)", in.Amount)
-	}
-	rec.action = what
+	rec.action = mouseWhat(in, "")
 	fav, err := s.lookup(in.Device)
 	if err != nil {
 		return nil, mouseOutput{}, err
 	}
-	tls, res, err := s.confirmInput(req, fav, "kvm_mouse", in, "use the mouse: "+what, false)
+	// x and y are pixels of the last screenshot: the question names its size, and the answer
+	// holds only for it (#222), here and when the events go out.
+	iw, ih := s.kvm.imageSize(fav)
+	point := "in screen pixels (no screenshot yet)"
+	if iw > 0 && ih > 0 {
+		point = fmt.Sprintf("in the last screenshot (%dx%d pixels)", iw, ih)
+	}
+	bound := withState{Input: in, State: fmt.Sprintf("screenshot %dx%d", iw, ih)}
+	tls, res, err := s.confirmInput(req, fav, "kvm_mouse", bound, "use the mouse: "+mouseWhat(in, point), false)
 	if res != nil || err != nil {
 		return res, mouseOutput{}, err
 	}
 	var out mouseOutput
 	err = s.kvm.use(ctx, fav, &tls, func(e *kvmEntry, c *kvmInput) error {
+		if e.imgW != iw || e.imgH != ih {
+			return refuse("A kvm_screenshot of another size ran while the call waited, so x and y would point somewhere else. " +
+				"Nothing was sent; call kvm_mouse again with x and y in the last screenshot.")
+		}
 		w, h := c.Size()
 		x, y := screenPoint(in.X, in.Y, e.imgW, e.imgH, w, h)
 		send := func(b kvm.Button) error { return c.PointerEvent(x, y, b) }
@@ -773,7 +822,10 @@ func (s *server) kvmTypeText(ctx context.Context, req *mcp.CallToolRequest, in t
 	if in.Secret {
 		rec.action += ", secret"
 	}
-	tls, res, err := s.confirmInput(req, fav, "kvm_type_text", in, typePrompt(plan, in.Secret), in.Secret)
+	// Without layout in the call, the layout comes from the favorite, which may change while the
+	// question is open: the answer holds for the layout the question showed (#219).
+	bound := withState{Input: in, State: "layout " + string(layout)}
+	tls, res, err := s.confirmInput(req, fav, "kvm_type_text", bound, typePrompt(plan, in.Secret), in.Secret)
 	if res != nil || err != nil {
 		return res, typeOutput{}, err
 	}

@@ -389,7 +389,7 @@ func TestKVMConnectGivesUpWhileAPowerActionRuns(t *testing.T) {
 			done := make(chan error, 1)
 			ran := false
 			go func() {
-				done <- h.srv.s.kvm.connect(ctx, fav, "", false, func(*kvmEntry, bool) error { ran = true; return nil })
+				done <- h.srv.s.kvm.connect(ctx, fav, "", grantNone, func(*kvmEntry, bool) error { ran = true; return nil })
 			}()
 			<-waits
 			cancel()

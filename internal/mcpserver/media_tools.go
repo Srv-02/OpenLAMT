@@ -22,7 +22,11 @@ import (
 // openIDER mounts img on the device of fav: login check, IDE-R turned on if off, consent with
 // code. The WS-Man session is closed again; the IDE-R client has its own socket.
 func (s *server) openIDER(ctx context.Context, fav favorites.Favorite, img ider.Image, code consentCode, agreed bool) (*ider.Client, []string, error) {
-	sess, warnings, err := s.openRedirection(ctx, fav, agreed)
+	enable := grantNone
+	if agreed { // the mount question names the redirection port and IDE-R
+		enable = grantAll
+	}
+	sess, warnings, err := s.openRedirection(ctx, fav, enable)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -190,7 +194,7 @@ func sizeText(n int64) string {
 // mountPrompt is what the person confirming sees before media_mount runs: whether a file or a
 // folder is mounted and its full resolved path (and the path as given when a link led there),
 // so the agent cannot mount another file than the one shown, and, when the call may do it
-// (enable), that IDE-R is turned on.
+// (enable), that the redirection port and IDE-R are turned on.
 func mountPrompt(src mediaSource, given string, size int64, enable bool) string {
 	shown := "«" + visible(src.path) + "»"
 	if g := filepath.Clean(strings.TrimSpace(given)); g != src.path {
@@ -203,7 +207,9 @@ func mountPrompt(src mediaSource, given string, size int64, enable bool) string 
 	if !enable {
 		return what
 	}
-	return what + "; media redirection (IDE-R) is turned on on the device if it is off and stays on"
+	// Turning IDE-R on also turns on the redirection port when it is off (#224).
+	return what + "; OpenLAMT turns on the redirection port (needed for KVM, Serial over LAN and IDE-R) and media redirection (IDE-R) " +
+		"where they are off, and they stay on"
 }
 
 func (s *server) mediaMount(ctx context.Context, req *mcp.CallToolRequest, in mediaMountInput, rec *record) (*mcp.CallToolResult, mediaMountOutput, error) {
@@ -231,7 +237,7 @@ func (s *server) mediaMount(ctx context.Context, req *mcp.CallToolRequest, in me
 	if err := s.media.free(fav); err != nil {
 		return nil, mediaMountOutput{}, err
 	}
-	if res, err := s.confirmMount(req, fav, in, src, size, mountPrompt(src, in.Path, size, s.mayEnable(true))); res != nil || err != nil {
+	if res, err := s.confirmMount(req, fav, in, src, size, mountPrompt(src, in.Path, size, s.mayEnable(grantAll) != grantNone)); res != nil || err != nil {
 		return res, mediaMountOutput{}, err
 	}
 	// The mount question, if any, said that IDE-R is turned on: the answer covers it.

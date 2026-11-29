@@ -125,20 +125,35 @@ func (s *server) openDevice(ctx context.Context, name string) (*session.Session,
 // TrustPrompt is passed). The session never switches a redirection feature on (see
 // openRedirection). The caller closes the session.
 func (s *server) openFav(ctx context.Context, fav favorites.Favorite) (*session.Session, amt.Status, []string, error) {
-	return s.openFavEnable(ctx, fav, false)
+	return s.openFavEnable(ctx, fav, grantNone)
 }
 
-// mayEnable reports whether a KVM, SOL or IDE-R open may switch its feature (and the
-// redirection port) on when it is off. That is a settings change, as with set_remote_features:
-// only with the tool group settings, and with require_client_confirmation only after the person
-// in the MCP client agreed (agreed).
-func (s *server) mayEnable(agreed bool) bool {
-	return s.cfg.Enabled(GroupSettings) && (agreed || !s.cfg.RequireClientConfirmation)
+// grant is what a KVM, SOL or IDE-R open may switch on when it finds it off.
+type grant uint8
+
+const (
+	grantNone    grant = iota // nothing: the open fails with *amt.RedirectionOffError
+	grantFeature              // the feature (KVM or SOL), not the redirection port (#223)
+	grantAll                  // the redirection port and the feature
+)
+
+// mayEnable is what a KVM, SOL or IDE-R open may switch on when it is off. That is a settings
+// change, as with set_remote_features: nothing without the tool group settings, everything
+// without require_client_confirmation, and otherwise what the person in the MCP client agreed
+// to (agreed).
+func (s *server) mayEnable(agreed grant) grant {
+	switch {
+	case !s.cfg.Enabled(GroupSettings):
+		return grantNone
+	case !s.cfg.RequireClientConfirmation:
+		return grantAll
+	}
+	return agreed
 }
 
 // openRedirection is openFav for opening a KVM, SOL or IDE-R session: the feature may be
 // switched on as mayEnable(agreed) says.
-func (s *server) openRedirection(ctx context.Context, fav favorites.Favorite, agreed bool) (*session.Session, []string, error) {
+func (s *server) openRedirection(ctx context.Context, fav favorites.Favorite, agreed grant) (*session.Session, []string, error) {
 	sess, _, warnings, err := s.openFavEnable(ctx, fav, s.mayEnable(agreed))
 	return sess, warnings, err
 }
@@ -160,7 +175,9 @@ func (s *server) offError(err error, tool string) error {
 	return &featureOffError{off: off, why: why, tool: tool}
 }
 
-func (s *server) openFavEnable(ctx context.Context, fav favorites.Favorite, enable bool) (*session.Session, amt.Status, []string, error) {
+// openFavEnable is openFav for a session that may switch on what enable says when a KVM, SOL
+// or IDE-R open finds it off.
+func (s *server) openFavEnable(ctx context.Context, fav favorites.Favorite, enable grant) (*session.Session, amt.Status, []string, error) {
 	name := fav.DisplayName()
 	cfg := amt.Config{Host: fav.Host, Username: fav.Username, UseTLS: fav.UseTLS}
 	var warnings []string
@@ -188,7 +205,8 @@ func (s *server) openFavEnable(ctx context.Context, fav favorites.Favorite, enab
 		return nil, amt.Status{}, nil, err
 	}
 	cfg.Password = pw
-	cfg.NeverEnable = !enable
+	cfg.NeverEnable = enable == grantNone
+	cfg.NeverEnableListener = enable == grantFeature
 	sess, st, err := session.Open(ctx, cfg, nil, s.connect)
 	if err != nil {
 		return nil, amt.Status{}, nil, err

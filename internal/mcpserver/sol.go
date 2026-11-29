@@ -103,7 +103,7 @@ func (e *solEntry) shut(why string) {
 // connect opens the session of the device of fav, or keeps the running one (already true), and
 // runs fn with the entry locked. A session that ended is opened again with code; the buffer and
 // its offsets go on. agreed goes to the opener.
-func (m *solManager) connect(ctx context.Context, fav favorites.Favorite, code consentCode, agreed bool, fn func(e *solEntry, already bool) error) error {
+func (m *solManager) connect(ctx context.Context, fav favorites.Favorite, code consentCode, agreed grant, fn func(e *solEntry, already bool) error) error {
 	key := favKey(fav)
 	for {
 		m.mu.Lock()

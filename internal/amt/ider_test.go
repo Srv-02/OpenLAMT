@@ -352,6 +352,21 @@ func TestNeverEnableRefusesWithoutWriting(t *testing.T) {
 			}
 		}
 	}
+	// NeverEnableListener: the listener is refused, nothing is written.
+	for name, enable := range map[string]func(*Device) error{"KVM": enableKVM, "SOL": enableSOL, "IDE-R": enableIDER} {
+		f := &fakeWSMan{routes: map[string]string{"Get|AMT_RedirectionService": "redirection_get_nolistener.xml", "Get|CIM_KVMRedirectionSAP": "kvm_get_enabled.xml"}}
+		d := newDevice(f, "")
+		d.cfg.NeverEnableListener = true
+		var re *RedirectionOffError
+		if err := enable(d); !errors.As(err, &re) || re.Feature != "redirection" {
+			t.Fatalf("%s, listener off: err = %v", name, err)
+		}
+		for _, k := range routeKeys(f) {
+			if !strings.HasPrefix(k, "Get|") {
+				t.Fatalf("%s, listener off: wrote: %v", name, routeKeys(f))
+			}
+		}
+	}
 	// Everything on: no write needed, so NeverEnable changes nothing.
 	for name, enable := range map[string]func(*Device) error{"KVM": enableKVM, "SOL": enableSOL, "IDE-R": enableIDER} {
 		f := &fakeWSMan{routes: map[string]string{"Get|AMT_RedirectionService": "redirection_get.xml", "Get|CIM_KVMRedirectionSAP": "kvm_get_enabled.xml"}}

@@ -379,7 +379,7 @@ func TestSOLSendKeys(t *testing.T) {
 		t.Fatalf("host got %q, want %q", got, want)
 	}
 	list := "Ctrl+C, Up, F10, Alt+x, Shift+Tab, q, Escape, Ctrl+Z, PageDown, +"
-	if len(asked) != 1 || !strings.Contains(asked[0], "press "+list+" on the serial console on device \"NUC\"") {
+	if len(asked) != 1 || !strings.Contains(asked[0], "On device \"NUC\" (192.0.2.10), the AI agent asks OpenLAMT to press "+list+" on the serial console.") {
 		t.Fatalf("asked %q", asked)
 	}
 	var logged string
@@ -671,7 +671,7 @@ func TestSOLConnectEnablesSOLOnlyAsASettingsChange(t *testing.T) {
 	if got := f.RedirectionEnabled(); !reflect.DeepEqual(got, []string{"SOL"}) {
 		t.Fatalf("enabled %v", got)
 	}
-	if len(asked) != 1 || !strings.Contains(asked[0], "turn Serial over LAN (SOL) on (it is off on the device") {
+	if len(asked) != 1 || !strings.Contains(asked[0], "turn on Serial over LAN (SOL), which is off on the device") {
 		t.Fatalf("asked %q", asked)
 	}
 }

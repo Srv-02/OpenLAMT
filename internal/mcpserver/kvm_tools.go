@@ -235,11 +235,11 @@ func (s *server) enableState(fav favorites.Favorite, tool string, in any, off st
 // Feature of the *amt.RedirectionOffError of the first try) found off: the question of
 // set_remote_features, bound to the call, what is off and the favorite (enableState).
 func (s *server) confirmEnable(req *mcp.CallToolRequest, fav favorites.Favorite, tool string, in any, feature, off string) (*mcp.CallToolResult, error) {
-	what := "turn " + feature + " on"
+	what := "turn on " + feature + ", which is off on the device (this changes a device setting that stays on)"
 	if off == "redirection" {
-		what = "turn on the redirection port (needed for KVM, Serial over LAN and IDE-R), and " + feature + " if it is off too"
+		what = "turn on the redirection port (needed for KVM, Serial over LAN and IDE-R), which is off on the device, and " + feature +
+			" too if " + feature + " is off (this changes device settings that stay on)"
 	}
-	what += " (it is off on the device; this changes a device setting, and it stays on)"
 	return s.confirmChange(req, change{tool: tool, in: withState{Input: in, State: "off " + off}, what: what}, fav, "")
 }
 

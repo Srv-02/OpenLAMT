@@ -151,16 +151,18 @@ func (s *server) ask(req *mcp.CallToolRequest, q question) (*mcp.CallToolResult,
 // carries none. For an accepted confirm:true, i is the index of the binding in bindings its
 // question was bound to. Every other answer is refused: one that is not an accepted
 // confirm:true, one whose question was bound to none of bindings (stale), and one whose
-// question was answered already or has expired (#221).
+// question was answered already or has expired. Whatever it says, the answer uses up its
+// question first, so no answer counts twice (#221).
 func (s *server) checkAnswer(req *mcp.CallToolRequest, stale string, bindings ...string) (i int, answered bool, err error) {
 	resp, ok := req.Params.InputResponses[confirmKey]
 	if !ok {
 		return 0, false, nil
 	}
+	open := s.takeQuestion(req.Params.RequestState)
 	if r, ok := resp.(*mcp.ElicitResult); !ok || r.Action != "accept" || r.Content["confirm"] != true {
 		return 0, true, refuse("The action was not confirmed in the MCP client. Nothing was sent to the device.")
 	}
-	i, err = s.answerFor(req.Params.RequestState, stale, bindings...)
+	i, err = s.matchAnswer(req.Params.RequestState, open, stale, bindings...)
 	return i, true, err
 }
 
@@ -185,15 +187,28 @@ func (s *server) stateMAC(nonce, binding string) string {
 }
 
 // answerFor checks the request state of an answer: i is the index of the binding in bindings
-// its question was bound to. A state bound to none of them is refused with stale; a question
-// answered already or expired with answerUsed. A matching question counts as answered now, so
-// the same request state never counts twice, also not for an identical call (#221).
+// its question was bound to. The answer uses up its question first, whatever comes next, so
+// the same request state never counts twice, also not for an identical call or after a stale
+// or declined answer (#221). A state bound to none of bindings is refused with stale; a
+// question answered already or expired with answerUsed.
 func (s *server) answerFor(state, stale string, bindings ...string) (int, error) {
+	return s.matchAnswer(state, s.takeQuestion(state), stale, bindings...)
+}
+
+// takeQuestion takes the question whose request state is state out of the open questions and
+// reports whether it was open (not answered before and not expired).
+func (s *server) takeQuestion(state string) bool {
+	nonce, _, ok := strings.Cut(state, ".")
+	return ok && s.questions.take(nonce)
+}
+
+// matchAnswer is answerFor after takeQuestion: open says whether the question was still open.
+func (s *server) matchAnswer(state string, open bool, stale string, bindings ...string) (int, error) {
 	nonce, mac, ok := strings.Cut(state, ".")
 	if ok {
 		for i, b := range bindings {
 			if hmac.Equal([]byte(mac), []byte(s.stateMAC(nonce, b))) {
-				if !s.questions.take(nonce) {
+				if !open {
 					return 0, refuse("%s", answerUsed)
 				}
 				return i, nil

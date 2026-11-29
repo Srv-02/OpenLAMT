@@ -632,7 +632,7 @@ func TestMediaMountEnablesIDEROnlyAsASettingsChange(t *testing.T) {
 	if got := f.RedirectionEnabled(); len(got) != 0 {
 		t.Fatalf("enabled %v", got)
 	}
-	if len(asked) != 1 || strings.Contains(asked[0], "are turned on") || strings.Contains(asked[0], "redirection port") {
+	if len(asked) != 1 || strings.Contains(asked[0], "turns on") || strings.Contains(asked[0], "redirection port") {
 		t.Fatalf("asked %q", asked)
 	}
 }
@@ -711,8 +711,8 @@ func TestMediaConfirmationShowsPath(t *testing.T) {
 		t.Fatalf("asked %q", asked)
 	}
 	for _, want := range []string{"mount the ISO file «" + files.iso + "» (1.0 MB) as a read-only CD drive",
-		"the redirection port (needed for KVM, Serial over LAN and IDE-R) and media redirection (IDE-R) are turned on on the device " +
-			"if they are off, and stay on", `device "NUC"`} {
+		"OpenLAMT turns on the redirection port (needed for KVM, Serial over LAN and IDE-R) and media redirection (IDE-R) " +
+			"where they are off, and they stay on", `device "NUC"`} {
 		if !strings.Contains(asked[0], want) {
 			t.Errorf("ISO prompt %q lacks %q", asked[0], want)
 		}
@@ -721,7 +721,7 @@ func TestMediaConfirmationShowsPath(t *testing.T) {
 		t.Errorf("ISO prompt %q", asked[0])
 	}
 	for _, want := range []string{"mount the folder «" + files.folder + "» as a read-only CD drive (OpenLAMT builds an ISO image of it first)",
-		"the redirection port (needed for KVM, Serial over LAN and IDE-R) and media redirection (IDE-R) are turned on"} {
+		"OpenLAMT turns on the redirection port (needed for KVM, Serial over LAN and IDE-R) and media redirection (IDE-R)"} {
 		if !strings.Contains(asked[1], want) {
 			t.Errorf("folder prompt %q lacks %q", asked[1], want)
 		}

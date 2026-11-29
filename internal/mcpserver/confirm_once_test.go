@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -163,4 +164,41 @@ func protoName(p string) string {
 		return "2026-07-28"
 	}
 	return p
+}
+
+// TestEveryAnswerCountsOnce (#221): an answer counts once whatever it says: one that was
+// refused as stale (sent with other arguments) or that declined cannot be sent again for the
+// call its question was about.
+func TestEveryAnswerCountsOnce(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.RequireClientConfirmation = true
+	h.manualAnswers = true
+	h.elicit = func(*mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		t.Error("the server asked by itself: the client answers on protocol 2026-07-28")
+		return &mcp.ElicitResult{Action: "decline"}, nil
+	}
+	f := h.addDevice("NUC", "192.0.2.10", false)
+	h.start()
+
+	asked, other := dev("NUC", "action", "reset"), dev("NUC", "action", "off")
+	state := h.question("power_action", asked)
+	if text, isErr := h.answer("power_action", other, state); !isErr || !strings.Contains(text, "changed while the question was open") {
+		t.Fatalf("other arguments: isError=%v %q", isErr, text)
+	}
+	if text, isErr := h.answer("power_action", asked, state); !isErr || !strings.Contains(text, answerUsedText) {
+		t.Fatalf("the stale answer again, now for its own call: isError=%v %q", isErr, text)
+	}
+
+	state = h.question("power_action", asked)
+	res, err := h.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "power_action", Arguments: asked, RequestState: state,
+		InputResponses: mcp.InputResponseMap{confirmKey: &mcp.ElicitResult{Action: "decline"}}})
+	if err != nil || !res.IsError {
+		t.Fatalf("declined: %v %+v", err, res)
+	}
+	if text, isErr := h.answer("power_action", asked, state); !isErr || !strings.Contains(text, answerUsedText) {
+		t.Fatalf("accepted after a declined answer to the same question: isError=%v %q", isErr, text)
+	}
+	if pw := f.Powered(); len(pw) != 0 {
+		t.Fatalf("power actions %v", pw)
+	}
 }

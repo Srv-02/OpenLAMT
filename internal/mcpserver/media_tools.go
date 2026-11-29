@@ -208,8 +208,8 @@ func mountPrompt(src mediaSource, given string, size int64, enable bool) string 
 		return what
 	}
 	// Turning IDE-R on also turns on the redirection port when it is off (#224).
-	return what + "; the redirection port (needed for KVM, Serial over LAN and IDE-R) and media redirection (IDE-R) are turned on " +
-		"on the device if they are off, and stay on"
+	return what + "; OpenLAMT turns on the redirection port (needed for KVM, Serial over LAN and IDE-R) and media redirection (IDE-R) " +
+		"where they are off, and they stay on"
 }
 
 func (s *server) mediaMount(ctx context.Context, req *mcp.CallToolRequest, in mediaMountInput, rec *record) (*mcp.CallToolResult, mediaMountOutput, error) {

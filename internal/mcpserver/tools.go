@@ -517,9 +517,10 @@ type powerOutput struct {
 	Warnings         []string `json:"warnings,omitempty"`
 }
 
-// confirmMessage is the question the MCP client shows when it has to confirm.
+// confirmMessage is the question the MCP client shows when it has to confirm. The device comes
+// first, so a what that ends in "on" does not read "on on device".
 func confirmMessage(what string, fav favorites.Favorite) string {
-	return fmt.Sprintf("The AI agent asks OpenLAMT to %s on device %q (%s). Allow it?", what, fav.DisplayName(), fav.Host)
+	return fmt.Sprintf("On device %q (%s), the AI agent asks OpenLAMT to %s. Allow it?", fav.DisplayName(), fav.Host, what)
 }
 
 func (s *server) destructiveRefused(what string) error {

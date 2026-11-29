@@ -107,7 +107,7 @@ func (s *server) confirmChange(req *mcp.CallToolRequest, c change, fav favorites
 	if !risky && !c.noTLS && !s.cfg.RequireClientConfirmation {
 		return nil, nil
 	}
-	msg := fmt.Sprintf("The AI agent asks OpenLAMT to %s on device %q (%s).", c.what, fav.DisplayName(), fav.Host)
+	msg := fmt.Sprintf("On device %q (%s), the AI agent asks OpenLAMT to %s.", fav.DisplayName(), fav.Host, c.what)
 	if c.warning != "" {
 		msg += "\n\nWarning (" + levelName(c.level) + " in the OpenLAMT app): " + c.warning
 	}

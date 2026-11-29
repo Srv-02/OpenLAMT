@@ -164,8 +164,8 @@ func TestMouseRefusesAScreenshotSizeChangedBeforeSending(t *testing.T) {
 func TestConnectTurnsOnOnlyWhatWasConfirmed(t *testing.T) {
 	for _, proto := range protocols {
 		for _, c := range []struct{ tool, feature, asked string }{
-			{"kvm_connect", "KVM", "turn KVM on (it is off"},
-			{"sol_connect", "SOL", "turn Serial over LAN (SOL) on (it is off"},
+			{"kvm_connect", "KVM", "turn on KVM, which is off"},
+			{"sol_connect", "SOL", "turn on Serial over LAN (SOL), which is off"},
 		} {
 			t.Run(protoName(proto)+"/"+c.tool, func(t *testing.T) {
 				h := newExactHarness(t, proto)
@@ -200,13 +200,42 @@ func TestConnectTurnsOnOnlyWhatWasConfirmed(t *testing.T) {
 				if c.feature == "SOL" {
 					d.peer()
 				}
-				if proto != "" && (len(h.asked) != 1 || !strings.Contains(h.asked[0], "turn on the redirection port")) {
+				if proto != "" && (len(h.asked) != 1 || !strings.Contains(h.asked[0], "turn on the redirection port (needed for KVM, Serial over LAN and IDE-R), which is off on the device, and ")) {
 					t.Fatalf("asked %q", h.asked)
 				}
 				if got := f.RedirectionEnabled(); !reflect.DeepEqual(got, []string{"redirection", c.feature}) {
 					t.Fatalf("turned on %v", got)
 				}
 			})
+		}
+	}
+}
+
+// TestQuestionsDoNotReadOnOn: the device comes first in a question, so a change that ends in
+// "on" (power on, turn SOL on, turn the ping response on) never reads "on on device".
+func TestQuestionsDoNotReadOnOn(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.RequireClientConfirmation = true
+	var asked []string
+	h.elicit = func(r *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		asked = append(asked, r.Params.Message)
+		return &mcp.ElicitResult{Action: "decline"}, nil
+	}
+	f := h.addDevice("NUC", "192.0.2.10", true)
+	f.Cfg.Settings = deviceSettings()
+	f.Redirection().ListenerOff, f.Redirection().KVMOff = true, true
+	addKVM(t, f, kvmtest.Options{})
+	h.start()
+	h.mustFail("power_action", dev("NUC", "action", "on"), "not confirmed")
+	h.mustFail("set_remote_features", dev("NUC", "sol", true), "not confirmed")
+	h.mustFail("set_general", dev("NUC", "ping_response", true), "not confirmed")
+	h.mustFail("kvm_connect", dev("NUC"), "not confirmed")
+	if len(asked) != 4 {
+		t.Fatalf("asked %q", asked)
+	}
+	for _, q := range asked {
+		if strings.Contains(q, "on on") || !strings.HasPrefix(q, `On device "NUC" (192.0.2.10), the AI agent asks OpenLAMT to `) {
+			t.Errorf("question %q", q)
 		}
 	}
 }

@@ -759,7 +759,7 @@ func TestKVMSendKeysConfirmationShowsEveryCombo(t *testing.T) {
 	}
 	keys = append(keys, "Ctrl+Alt+Delete")
 	h.mustFail("kvm_send_keys", dev("NUC", "keys", keys), "not confirmed")
-	if len(asked) != 1 || !strings.HasSuffix(asked[0], "ControlRight+NumpadMultiply, Ctrl+Alt+Delete on device \"NUC\" (192.0.2.10). Allow it?") {
+	if len(asked) != 1 || !strings.HasSuffix(asked[0], "ControlRight+NumpadMultiply, Ctrl+Alt+Delete. Allow it?") {
 		t.Fatalf("asked %q", asked)
 	}
 	logged := h.logEntries()[1]["action"].(string)
@@ -866,7 +866,7 @@ func TestKVMConnectEnablesKVMOnlyAsASettingsChange(t *testing.T) {
 	if got := f.RedirectionEnabled(); !reflect.DeepEqual(got, []string{"KVM"}) {
 		t.Fatalf("enabled %v", got)
 	}
-	want := `The AI agent asks OpenLAMT to turn KVM on (it is off on the device; this changes a device setting, and it stays on) on device "NUC"`
+	want := `On device "NUC" (192.0.2.10), the AI agent asks OpenLAMT to turn on KVM, which is off on the device (this changes a device setting that stays on).`
 	if len(asked) != 2 || !strings.Contains(asked[0], want) || asked[1] != asked[0] {
 		t.Fatalf("asked %q", asked)
 	}

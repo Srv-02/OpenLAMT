@@ -288,8 +288,8 @@ func TestTypeClipboardStopStopsBetweenCharacters(t *testing.T) {
 	const total = 300
 	h := newClipDevice(t, strings.Repeat("A", total), &favorites.Favorite{Layout: "us"})
 	h.d.typeDelay = 20 * time.Millisecond
-	// In the test driver the sender goroutine runs the Fyne-thread work, so "Stop typing" is
-	// pressed from the progress hook and the test thread touches no widget while sending.
+	// "Stop typing" is pressed from the progress hook: it runs on the Fyne thread after the 8th
+	// character, so the stop falls between two characters while the sender is still running.
 	h.d.onTypeProgress = func(done, _ int) {
 		if done == 8 {
 			h.d.typeClipboard()

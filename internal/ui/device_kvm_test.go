@@ -33,9 +33,6 @@ type kvmHarness struct {
 // Tests read window state only after a signal from changed or frames (see device_test.go).
 func newKVMDevice(t *testing.T, dev *sessionFake, opts kvmtest.Options) *kvmHarness {
 	t.Helper()
-	old := kvmClosedSettle
-	kvmClosedSettle = func(v *kvmView) { v.loops.Wait() } // the loop's kvmEnded finishes before send runs
-	t.Cleanup(func() { kvmClosedSettle = old })
 	englishUI(t)
 	a := newTestApp(t)
 	if opts.Updates == nil {
@@ -90,11 +87,11 @@ func (h *kvmHarness) disconnect(t *testing.T) {
 	h.loopsDone(t)
 }
 
-// loopsDone waits until no frame loop runs any more, kvmEnded included. In tests fyne.Do posts
-// to the callback queue, which only the test goroutine runs (this wait included); the loop
-// goroutine's last posts are applied there. The test must not touch the window before this
-// returns (one global ThemeOverride stack in Fyne, see viewsOnly). Call it only when no
-// session is expected to run, so not while a reconnect or resume is due.
+// loopsDone waits until no frame loop runs any more and runs its last callbacks, kvmEnded
+// included. The callback queue cannot tell this: while it is empty the loop goroutine may still
+// be about to post kvmEnded. A loop that outlives the test would run its callbacks inline,
+// next to the next test, once the queue is closed. Call it only when no session is expected
+// to run, so not while a reconnect or resume is due.
 func (h *kvmHarness) loopsDone(t *testing.T) {
 	t.Helper()
 	done := make(chan struct{})

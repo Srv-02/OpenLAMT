@@ -31,7 +31,8 @@ func TestRenameOfOwnAccountMovesStartWindowToNewKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Device management runs the write on a goroutine; the test driver runs fyne.Do inline.
+	// Device management makes this call on its own goroutine; the test makes it directly and
+	// waits for the reload it causes in the start window.
 	if err := d.sess.SetAdminAccount(amt.AccountChange{Name: "admin2", Password: newPassword}, conf, d.loginStore); err != nil {
 		t.Fatal(err)
 	}

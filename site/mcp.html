@@ -82,6 +82,7 @@
   <li>A TLS device works only after a person trusted its certificate: in the app, with <code>openlamt-mcp trust</code> in a terminal, or in the question of <code>add_favorite</code> (with <code>certificates.pin_file</code> only the last two count, see <a href="#pin-file">Linux without a keychain</a>). The MCP server never trusts a certificate by itself.</li>
   <li><code>list_devices</code> shows for each favorite whether a password is found (<code>password_found</code>, <code>password_source</code>) and whether its certificate is trusted (<code>certificate_pinned</code>), so the agent can tell you what is missing. It contacts no device.</li>
   <li>Devices without TLS work, with a warning in each answer.</li>
+  <li>A KVM or serial console session keeps the TLS setting it was opened with. If TLS is switched on or off in the app while the session runs, <code>kvm_connect</code> and <code>sol_connect</code> say so; the agent reconnects with <code>kvm_disconnect</code> and <code>kvm_connect</code> (or <code>sol_disconnect</code> and <code>sol_connect</code>).</li>
   <li>If a device asks for <a href="amt-settings.html#user-consent">user consent</a>, the agent has to ask a person at the device for the six-digit code on its screen and pass it as <code>consent_code</code> (<code>boot_to_bios</code>, <code>kvm_connect</code>, <code>sol_connect</code>, <code>media_mount</code>).</li>
 </ul>
 </div>

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -106,7 +105,7 @@ func (s *server) solConnect(ctx context.Context, req *mcp.CallToolRequest, in kv
 	var out solConnectOutput
 	err = s.sol.connect(ctx, fav, code, agreed, func(e *solEntry, already bool) error {
 		out = solConnectOutput{Device: fav.DisplayName(), AlreadyOpen: already, NextOffset: e.out.end(),
-			IdleTimeoutSeconds: int(s.cfg.SOLIdleTimeout / time.Second), Warnings: slices.Clone(e.warnings)}
+			IdleTimeoutSeconds: int(s.cfg.SOLIdleTimeout / time.Second), Warnings: openWarnings(e.warnings, e.tls, fav, "sol")}
 		if out.Transcript = e.client.transcript(); out.Transcript != "" {
 			out.Warnings = append(out.Warnings, "This serial console session is written to a transcript by the server configuration "+
 				"(capture.record_always): "+out.Transcript+". It holds the console output and your input (text marked secret as ***). "+

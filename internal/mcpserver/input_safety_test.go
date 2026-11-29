@@ -94,3 +94,17 @@ func TestInstructionsNameConsentTools(t *testing.T) {
 		}
 	}
 }
+
+// TestInstructionsNameTheSOLTranscript: the instructions tell the agent that capture.record_always
+// also writes every serial console session to a transcript, with secret text as ***.
+// capture.record_always and sol_connect are in them already and prove nothing.
+func TestInstructionsNameTheSOLTranscript(t *testing.T) {
+	h := newHarness(t)
+	h.start()
+	in := h.cs.InitializeResult().Instructions
+	for _, want := range []string{"transcript", "***"} {
+		if !strings.Contains(in, want) {
+			t.Errorf("the instructions lack %q", want)
+		}
+	}
+}

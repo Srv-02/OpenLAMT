@@ -56,7 +56,7 @@ type Config struct {
 	MediaAllowedPaths         []string      // folders media_mount may mount from (cleaned, absolute); empty means anywhere
 	Screenshot                ScreenshotConfig
 	CaptureFolder             string // where recordings and saved screenshots go without a folder in the call; empty: OpenLAMT in the home folder
-	RecordAlways              bool   // capture.record_always: every KVM session of kvm_connect is recorded into CaptureFolder; the agent cannot stop it, no session runs without it
+	RecordAlways              bool   // capture.record_always: every KVM session of kvm_connect is recorded into CaptureFolder, and every serial console (SOL) session of sol_connect is written to a text transcript there; the agent cannot stop either, no session runs without it
 	Passwords                 PasswordConfig
 	Certificates              CertificateConfig
 	Source                    string // the file read; empty when the defaults apply

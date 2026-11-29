@@ -497,7 +497,7 @@ func (s *server) mediaBusy(fav favorites.Favorite) error {
 // the favorite's device. why ends a running recording; its result is returned, if there was one.
 func (s *server) closeSessions(fav favorites.Favorite, why string) *recordingResult {
 	_, res := s.kvm.disconnect(fav, why)
-	s.sol.disconnect(fav)
+	s.sol.disconnect(fav, why)
 	if res == nil {
 		return nil
 	}

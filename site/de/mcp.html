@@ -134,7 +134,7 @@
 
 <h3 id="record">Aufnehmen und dokumentieren</h3>
 <p>Ein Agent kann seine Arbeit an einem Gerät dokumentieren. So prüfst du später, was er getan hat. Wenn du ihn darum bittest, nimmt er den Bildschirm als Video auf oder speichert Screenshots als Dateien. Sie landen im Ordner <code>OpenLAMT</code> in deinem Home-Ordner oder in dem Ordner, den du als <code>capture.folder</code> in der <a href="#config">Konfigurationsdatei</a> festlegst.</p>
-<p id="record-always"><b>Jede Sitzung aufnehmen.</b> Für volle Nachvollziehbarkeit kann der Server jede KVM-Sitzung selbst aufnehmen, egal ob der Agent das will. Du schaltest das mit <code>"capture": {"record_always": true}</code> in der <a href="#config">Konfigurationsdatei</a> ein. Standardmäßig ist es aus.</p>
+<p id="record-always"><b>Jede Sitzung aufnehmen.</b> Für volle Nachvollziehbarkeit kann der Server jede KVM-Sitzung selbst aufnehmen, egal ob der Agent das will, und jede Sitzung der seriellen Konsole in eine Textdatei schreiben. Du schaltest das mit <code>"capture": {"record_always": true}</code> in der <a href="#config">Konfigurationsdatei</a> ein. Standardmäßig ist es aus. Die Liste hier gilt für das Video; die Textdatei folgt unter <a href="#sol-transcript">Mitschrift der seriellen Konsole</a>.</p>
 <ul>
   <li>Der Agent kann diese Aufnahme nicht stoppen, keine zweite starten und nicht bestimmen, wohin sie geht.</li>
   <li>Keine Aufnahme, keine KVM-Sitzung. Kann die Aufnahme nicht starten, etwa weil der Ordner nicht beschreibbar ist, schlägt <code>kvm_connect</code> fehl und nennt den Grund.</li>
@@ -144,6 +144,30 @@
   <li>Die Aufnahme endet mit der Sitzung: mit <code>kvm_disconnect</code>, nach dem Leerlauf-Timeout, wenn der Agent Host, Benutzernamen oder TLS des Favoriten ändert oder ihn löscht, oder wenn der Server stoppt. Ein neuer Name für den Favoriten lässt sie weiterlaufen. <code>kvm_disconnect</code> nennt die Dateien.</li>
   <li>Bei 2 GB geht die Aufnahme in einer neuen Datei weiter. Das Anlegen dauert einen Moment, solange wartet jede Eingabe, höchstens 5 Sekunden. Startet die neue Datei nicht, schließt der Server die Sitzung wie oben. Fehlte dem Video beim Wechsel ein Bild, sagt das Ergebnis es.</li>
   <li>Diese Aufnahme hält die Sitzung nicht offen. Das Leerlauf-Timeout schließt eine Sitzung, die niemand nutzt, und ihr Video endet mit ihr.</li>
+</ul>
+<p id="sol-transcript"><b>Mitschrift der seriellen Konsole.</b> Mit <code>capture.record_always</code> bekommt auch jede Sitzung der seriellen Konsole eine Mitschrift: eine Textdatei mit allem, was auf der Konsole passiert ist. Wie beim Video kann der Agent sie nicht stoppen. Eine kurze Sitzung sieht so aus:</p>
+<pre><code>2026-11-29T10:15:02.120Z &lt; login: 
+2026-11-29T10:15:03.480Z &gt; text: root
+2026-11-29T10:15:03.495Z &lt; root
+2026-11-29T10:15:03.910Z &gt; keys: Enter
+2026-11-29T10:15:04.200Z &lt; Password: 
+2026-11-29T10:15:05.000Z &gt; secret: *** (7 characters)
+2026-11-29T10:15:05.400Z &gt; keys: Enter
+2026-11-29T10:15:05.800Z &lt; Welcome
+2026-11-29T10:15:09.000Z # session ended: sol_disconnect</code></pre>
+<ul>
+  <li>Jede Sitzung bekommt eine eigene Textdatei im selben Ordner wie die Videos und heißt wie sie: <code>openlamt-&lt;Gerät&gt;-&lt;Datum&gt;-&lt;Uhrzeit&gt;.log</code>. OpenLAMT überschreibt nie eine Datei. <code>sol_connect</code> nennt dem Agenten den Dateinamen.</li>
+  <li>Die Datei enthält jede Zeile, die das Gerät ausgegeben hat, auch Zeilen, die der Agent nie gelesen hat, und alles, was der Agent getippt oder gedrückt hat. Jede Zeile beginnt mit der Uhrzeit in UTC und einem Zeichen: <code>&lt;</code> ist Ausgabe des Geräts, <code>&gt;</code> ist Eingabe des Agenten, <code>#</code> ist eine Notiz des Servers, etwa warum die Sitzung endete. Getippter Text steht nach <code>text:</code>, jedes Enter darin als ⏎. Gedrückte Tasten stehen nach <code>keys:</code>. Im Beispiel wiederholt das Gerät den getippten Namen <code>root</code> in einer eigenen Zeile.</li>
+  <li>Die Datei enthält nur lesbaren Text. Farben, Cursorbewegungen und andere Steuercodes fallen weg. Ein BIOS-Menü erscheint deshalb als Textstücke in der Reihenfolge, in der das Gerät sie gesendet hat, und Zeichen, die sich nicht als Text lesen lassen, erscheinen als �. Eine Eingabeaufforderung, die das Gerät nicht mit einem Zeilenumbruch abschließt, etwa <code>login: </code>, steht nach zwei Sekunden in der Datei, oder früher, wenn der Agent tippt. Was das Gerät danach noch in diese Zeile schreibt, folgt als weitere <code>&lt;</code>-Zeile, ebenso der Rest einer sehr langen Zeile.</li>
+  <li>Unsichtbare Zeichen, die Text verstecken oder anders aussehen lassen können, erscheinen als ihr Code, etwa <code>\u200b</code>, und ein Backslash als <code>\\</code>. Jede Zeile hat ihre eigene Uhrzeit und ihr eigenes Zeichen. So kann Ausgabe des Geräts nie wie eine Eingabe des Agenten aussehen.</li>
+  <li>Text, den der Agent als geheim markiert, steht als <code>***</code> mit seiner Länge in der Datei, nie der Text selbst: Passwörter landen nicht in Dateien. Was er als geheim markiert, entscheidet der Agent. Ein verborgener Text beweist also kein Passwort. Seine Länge und die Antwort des Geräts stehen in der Datei.</li>
+  <li>Zeigt das Gerät ein getipptes Passwort selbst auf der Konsole an (Echo), steht es in der Ausgabe. Dort kann OpenLAMT es nicht verbergen.</li>
+  <li>Keine Mitschrift, keine Sitzung und keine Eingabe. Lässt sich die Datei nicht anlegen, etwa weil der Ordner nicht beschreibbar ist, schlägt <code>sol_connect</code> fehl und öffnet nichts. Die Datei gibt es, bevor die Sitzung öffnet. Ohne sie geht also keine Eingabe hinaus.</li>
+  <li>Scheitert das Schreiben später, etwa weil die Platte voll ist, schließt der Server die Sitzung. Ein Aufruf, der gerade tippt, hört auf: Text geht in Schritten von 1000 Byte hinaus, und kein weiterer Schritt wird gesendet. Auch Ausgabe bekommt der Agent dann keine mehr. Er muss <code>sol_connect</code> wieder aufrufen, das eine neue Datei beginnt.</li>
+  <li>Die Mitschrift endet mit der Sitzung: mit <code>sol_disconnect</code>, nach dem Leerlauf-Timeout, wenn der Agent Host, Benutzernamen oder TLS des Favoriten ändert oder ihn löscht, wenn der Server stoppt oder wenn das Gerät die Konsole schließt. Ein neuer Name für den Favoriten lässt sie weiterlaufen. Die letzte Zeile nennt den Grund, warum die Sitzung endete.</li>
+  <li>Die Datei wird abgeschlossen, wenn die Sitzung endet. Wird der Server hart beendet oder fällt der Strom aus, können die letzte Zeile und die Schlussnotiz fehlen. Nach einem Schreibfehler endet die Datei an diesem Fehler.</li>
+  <li>Es gibt keine Größengrenze. Eine Konsole, die viel ausgibt, schreibt weiter. Steht das Leerlauf-Timeout von <code>sol</code> auf <code>0</code>, bleibt die Sitzung offen, bis der Server stoppt, und kann die Platte füllen. Auch mit Timeout hält ein Agent, der weiter Aufrufe macht, die Sitzung offen.</li>
+  <li>Aufgenommen werden nur der Bildschirm (KVM) und die serielle Konsole. Für die anderen Werkzeuge, etwa Power-Aktionen, Medien oder Einstellungen, zeigt das <a href="#config">Aktionsprotokoll</a>, was der Agent getan hat.</li>
 </ul>
 <p><b>Was dich erwartet.</b></p>
 <ul>
@@ -184,6 +208,9 @@
   <li>Hat sich eine Aufnahme von selbst beendet (2 GB, ein Schreibfehler), liefert <code>kvm_record_stop</code> trotzdem ihr Ergebnis und nennt den Grund. Das klappt auch, wenn die KVM-Sitzung inzwischen geschlossen ist.</li>
   <li>Solange eine Aufnahme aufnimmt, schließt das Leerlauf-Timeout die KVM-Sitzung nicht. Das gilt auch, während die Aufnahme KVM von selbst wieder öffnet, nach einer Power-Aktion oder einem Netzwerkfehler.</li>
   <li>Wartet eine Aufnahme auf den Agenten, schließt das Leerlauf-Timeout die Sitzung wie sonst auch. Es zählt ab dem Beginn dieses Wartens oder dem letzten Aufruf des Agenten.</li>
+  <li>Mit <code>capture.record_always</code> nennt <code>sol_connect</code> die Textdatei der Sitzung in <code>transcript</code> und sagt in <code>warnings</code>, dass die Sitzung dorthin geschrieben wird.</li>
+  <li><code>sol_type_text</code> mit <code>secret</code> schreibt den Text als <code>***</code> mit seiner Länge in die Mitschrift.</li>
+  <li>Ist die Mitschrift gescheitert, liefert <code>sol_read</code> weiter die Ausgabe, die bis dahin geschrieben wurde. Jeder Aufruf, der tippt oder Tasten drückt, wird mit dem Grund und dem Pfad der Datei abgelehnt, bis <code>sol_connect</code> eine neue Sitzung mit einer neuen Datei öffnet.</li>
 </ul>
 
 <h3 id="serial-console">Serielle Konsole</h3>
@@ -193,6 +220,7 @@
   <li><code>sol_type_text</code> schreibt druckbaren ASCII-Text, Zeilenumbrüche als Enter. <code>sol_send_keys</code> drückt Tasten wie <code>Ctrl+C</code>, <code>Up</code> oder <code>F10</code> als xterm-Sequenzen. Ein BIOS-Setup über die serielle Konsole erwartet für Funktionstasten oft andere Codes; dort funktioniert auch KVM.</li>
   <li>Eine Sitzung der seriellen Konsole pro Gerät: Solange der Agent sie hält, kann die Ansicht „Konsole“ der App nicht verbinden, und umgekehrt. Sie endet mit <code>sol_disconnect</code>, nach fünf Minuten ohne Aufruf oder wenn der Server beendet wird.</li>
   <li>Ist SOL ausgeschaltet, schaltet <code>sol_connect</code> es nach denselben Regeln ein wie <code>kvm_connect</code>.</li>
+  <li>Mit <code>capture.record_always</code> schreibt der Server jede Sitzung in eine Textdatei, siehe <a href="#sol-transcript">Mitschrift der seriellen Konsole</a>.</li>
 </ul>
 
 <h3 id="media">Medien</h3>
@@ -308,10 +336,10 @@ openlamt-mcp trust "Lab Server"</code></pre>
   <dt><code>allowed_devices</code></dt><dd>Namen der Favoriten, die der Agent nutzen, anlegen oder vergeben darf. Leer heißt alle.</dd>
   <dt><code>tool_groups</code></dt><dd>Schaltet die Gruppen der <a href="#tools">Werkzeugtabelle</a> ein und aus.</dd>
   <dt><code>require_client_confirmation</code></dt><dd>Fragt dich im MCP-Client vor jeder Power-Aktion, jedem Tasten-, Maus- oder Tippaufruf, jedem Einhängen und <code>media_boot_next</code>, jeder Änderung an Einstellungen oder Konten sowie jedem neuen Favoriten. Orange und rote Änderungen fragen immer. Die Rückfrage zeigt jede Taste, den zu tippenden Text und den vollen Pfad zum Einhängen, nachdem Links aufgelöst sind. Jeder Zeilenumbruch (ein Druck auf Enter) erscheint als ⏎, unsichtbare oder richtungsändernde Zeichen als ihr Codepoint. Markiert der Agent eine einzelne Zeile als <code>secret</code>, sagt die Rückfrage, dass der Agent sie verbergen wollte. Ein Client, der nicht fragen kann, bekommt eine Ablehnung.</dd>
-  <dt><code>action_log</code></dt><dd>Schreibt eine Zeile pro Werkzeugaufruf nach <code>openlamt-mcp-actions.log</code> neben der Konfigurationsdatei, oder nach <code>path</code>. Darin stehen Tasten und Mausaktionen, eingehängte Pfade und die geänderten Einstellungen, aber nie Text, der über KVM oder die serielle Konsole getippt wurde, kein Consent-Code und kein Passwort.</dd>
+  <dt><code>action_log</code></dt><dd>Schreibt eine Zeile pro Werkzeugaufruf nach <code>openlamt-mcp-actions.log</code> neben der Konfigurationsdatei, oder nach <code>path</code>. Darin stehen Tasten und Mausaktionen, eingehängte Pfade und die geänderten Einstellungen, aber nie Text, der über KVM oder die serielle Konsole getippt wurde, kein Consent-Code und kein Passwort. Die Mitschrift von <code>capture.record_always</code> enthält sehr wohl, was über die serielle Konsole getippt wurde, als geheim markierten Text als <code>***</code>.</dd>
   <dt><code>kvm</code></dt><dd>Das Leerlauf-Timeout einer KVM-Sitzung (<code>0</code> hält sie offen, bis der Server stoppt) und die Standardgröße, das Format (<code>jpeg</code> oder <code>png</code>) und die Qualität von Screenshots. Der Agent kann pro Aufruf eine andere Größe oder ein anderes Format verlangen.</dd>
-  <dt><code>capture.folder</code></dt><dd>Hier landen Aufnahmen und gespeicherte Screenshots, wenn der Agent keinen Ordner nennt. Gib einen absoluten Pfad an. Leer heißt der Ordner <code>OpenLAMT</code> in deinem Home-Ordner. OpenLAMT legt den Ordner an, wenn er fehlt. Siehe <a href="#record">Aufnehmen und dokumentieren</a>.</dd>
-  <dt><code>capture.record_always</code></dt><dd>Nimmt jede KVM-Sitzung als Video auf, damit du später prüfen kannst, was der Agent getan hat. Der Agent kann das nicht stoppen. Ohne funktionierende Aufnahme gibt es keine KVM-Sitzung und keine Eingabe. Standardmäßig aus. Siehe <a href="#record-always">Jede Sitzung aufnehmen</a>.</dd>
+  <dt><code>capture.folder</code></dt><dd>Hier landen Aufnahmen, Mitschriften der seriellen Konsole und gespeicherte Screenshots, wenn der Agent keinen Ordner nennt. Gib einen absoluten Pfad an. Leer heißt der Ordner <code>OpenLAMT</code> in deinem Home-Ordner. OpenLAMT legt den Ordner an, wenn er fehlt. Siehe <a href="#record">Aufnehmen und dokumentieren</a>.</dd>
+  <dt><code>capture.record_always</code></dt><dd>Nimmt jede KVM-Sitzung als Video auf und schreibt jede Sitzung der seriellen Konsole in eine Textdatei (Mitschrift), damit du später prüfen kannst, was der Agent getan hat. Der Agent kann beides nicht stoppen. Ohne funktionierende Aufnahme oder Mitschrift gibt es keine Sitzung und keine Eingabe. Standardmäßig aus. Siehe <a href="#record-always">Jede Sitzung aufnehmen</a> und <a href="#sol-transcript">Mitschrift der seriellen Konsole</a>.</dd>
   <dt><code>sol</code></dt><dd>Das Leerlauf-Timeout einer Sitzung der seriellen Konsole.</dd>
   <dt><code>media.allowed_paths</code></dt><dd>Begrenzt <code>media_mount</code> auf die Ordner, die du aufzählst (absolute Pfade). Leer heißt überall außer in den geschützten Ordnern.</dd>
   <dt><code>passwords.command</code></dt><dd>Programm und Argumente, die ein Gerätepasswort ausgeben, siehe <a href="#password-sources">Woher Passwörter kommen</a>. Leer heißt keines.</dd>

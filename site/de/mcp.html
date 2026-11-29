@@ -262,7 +262,7 @@
 </ul>
 <h3 id="passwords">Passwörter von AMT-Konten</h3>
 <p>Passwörter neuer oder geänderter Konten sind Argumente von Werkzeugen: Der Agent wählt sie, deshalb sind sie Teil deiner Unterhaltung mit ihm und der Aufzeichnungen des MCP-Clients. <code>openlamt-mcp</code> schreibt sie nie ins Aktionsprotokoll, in eine Logzeile, eine Antwort oder eine Rückfrage.</p>
-<p>Ohne TLS bekommt das Gerät das Passwort als Digest, der wie das Passwort selbst funktioniert. Wie die App fragt <code>openlamt-mcp</code> dich dann <b>immer</b>, bevor es einen sendet (<code>add_user</code>, <code>update_user</code>, <code>set_admin_account</code>), egal was <code>require_client_confirmation</code> sagt. Dasselbe gilt für <code>kvm_type_text</code> und <code>sol_type_text</code> mit <code>secret</code> auf einem Gerät ohne TLS. Ein Client, der nicht fragen kann, bekommt eine Ablehnung mit dem Grund; nutze TLS, die App oder einen Client, der fragen kann.</p>
+<p>Ohne TLS bekommt das Gerät das Passwort als Digest, der wie das Passwort selbst funktioniert. Wie die App fragt <code>openlamt-mcp</code> dich dann <b>immer</b>, bevor es einen sendet (<code>add_user</code>, <code>update_user</code>, <code>set_admin_account</code>), egal was <code>require_client_confirmation</code> sagt. Dasselbe gilt für <code>kvm_type_text</code> und <code>sol_type_text</code> mit <code>secret</code> auf einem Gerät ohne TLS. Öffnet sich die Sitzung mit einer anderen TLS-Einstellung neu, bevor der Text hinausgeht, wird nichts gesendet, und der Agent muss das Tool erneut aufrufen. Ein Client, der nicht fragen kann, bekommt eine Ablehnung mit dem Grund; nutze TLS, die App oder einen Client, der fragen kann.</p>
 </div>
 
 <h2 id="without-app">Ohne die App</h2>

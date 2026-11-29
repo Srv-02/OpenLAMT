@@ -262,7 +262,7 @@
 </ul>
 <h3 id="passwords">Passwords of AMT accounts</h3>
 <p>Passwords of new or changed accounts are tool arguments: the agent chooses them, so they are part of your conversation with it and of the MCP client’s records. <code>openlamt-mcp</code> never writes them to the action log, a log line, an answer or a question.</p>
-<p>Without TLS, the device receives the password as a digest that works like the password itself. Like the app, <code>openlamt-mcp</code> then <b>always</b> asks you before it sends one (<code>add_user</code>, <code>update_user</code>, <code>set_admin_account</code>), whatever <code>require_client_confirmation</code> says. The same holds for <code>kvm_type_text</code> and <code>sol_type_text</code> with <code>secret</code> on a device without TLS. A client that cannot ask gets a refusal that names the reason; use TLS, the app, or a client that can ask.</p>
+<p>Without TLS, the device receives the password as a digest that works like the password itself. Like the app, <code>openlamt-mcp</code> then <b>always</b> asks you before it sends one (<code>add_user</code>, <code>update_user</code>, <code>set_admin_account</code>), whatever <code>require_client_confirmation</code> says. The same holds for <code>kvm_type_text</code> and <code>sol_type_text</code> with <code>secret</code> on a device without TLS. If the session is opened again with another TLS setting before the text goes out, nothing is sent and the agent has to call the tool again. A client that cannot ask gets a refusal that names the reason; use TLS, the app, or a client that can ask.</p>
 </div>
 
 <h2 id="without-app">Without the app</h2>

@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -202,4 +203,70 @@ func TestAnswerDoesNotSurviveATLSChange(t *testing.T) {
 	if f.Cfg.Users.Users[1].Name != "bob" {
 		t.Fatalf("written: %+v", f.Cfg.Users)
 	}
+}
+
+// TestSecretTextNeedsTheConfirmedSession (#216): kvm_type_text and sol_type_text decide on the
+// no-TLS question from the open session, then send in a second step. A session with TLS that
+// drops after that decision and is opened again without TLS (the person turned TLS off for the
+// favorite) refuses the secret instead of sending it unencrypted without the warning.
+func TestSecretTextNeedsTheConfirmedSession(t *testing.T) {
+	secret := dev("NUC", "text", "Hunter2", "secret", true)
+	t.Run("kvm_type_text", func(t *testing.T) {
+		h := newHarness(t)
+		f := h.addDevice("NUC", "192.0.2.10", true)
+		srv := addKVM(t, f, kvmtest.Options{})
+		h.start()
+		h.mustOK("kvm_connect", dev("NUC")) // a session with TLS
+		h.favs[0].UseTLS = false            // the person turns TLS off; the open session keeps it
+		e := h.kvmEntry("NUC")
+		h.srv.s.kvm.onUse = func() { // after the question, before the text goes out: the session drops
+			h.srv.s.kvm.onUse = nil
+			e.mu.Lock()
+			c := e.client
+			e.mu.Unlock()
+			_ = c.Close()
+			<-c.Done()
+		}
+		h.mustFail("kvm_type_text", secret, "session of \"NUC\" changed")
+		if n := srv.Connections(); n != 2 {
+			t.Fatalf("%d KVM connections: the session was not opened again", n)
+		}
+		if ev := keyEvents(srv); len(ev) != 0 {
+			t.Fatalf("typed over the session without TLS: %v", ev)
+		}
+	})
+	t.Run("sol_type_text", func(t *testing.T) {
+		h := newHarness(t)
+		f := h.addDevice("NUC", "192.0.2.10", true)
+		d := addSOL(t, f)
+		d.accept()
+		h.start()
+		h.mustOK("sol_connect", dev("NUC")) // a session with TLS
+		old := d.peer()
+		h.favs[0].UseTLS = false // the person turns TLS off; the open session keeps it
+		e := h.solEntry("NUC")
+		uses := 0
+		h.srv.s.sol.onUse = func() {
+			// The first use is the question's (confirmSOL), the second the send (solWrite): in
+			// between, the session drops and sol_connect opens it again, now without TLS.
+			if uses++; uses != 2 {
+				return
+			}
+			h.srv.s.sol.onUse = nil
+			answerEnd(old)
+			e.mu.Lock()
+			_ = e.client.Close()
+			e.mu.Unlock()
+			d.accept()
+			if err := h.srv.s.sol.connect(context.Background(), h.favs[0], "", false, func(*solEntry, bool) error { return nil }); err != nil {
+				t.Error(err)
+			}
+		}
+		h.mustFail("sol_type_text", secret, "session of \"NUC\" changed")
+		p := d.peer()
+		h.mustOK("sol_type_text", dev("NUC", "text", "ls")) // not secret: goes out
+		if got := expectData(t, p); got != "ls" {
+			t.Fatalf("the device got %q first", got)
+		}
+	})
 }

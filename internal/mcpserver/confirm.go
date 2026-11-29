@@ -51,6 +51,18 @@ func (s *server) confirmFor(req *mcp.CallToolRequest, fav favorites.Favorite, me
 const secretNoTLSWarning = "The connection to this device has no TLS. The text is sent unencrypted: anyone who captures it on " +
 	"the network can read it."
 
+// errSessionChanged refuses input whose call was checked for a session of the device of fav with
+// another TLS state: the session of kind ("KVM", "serial console") was opened again meanwhile,
+// now with tls. The no-TLS question and its warning were decided for the other state (#216).
+func errSessionChanged(kind string, fav favorites.Favorite, tls bool) error {
+	how := "without TLS"
+	if tls {
+		how = "with TLS"
+	}
+	return refuse("The %s session of %q changed while the call waited: it was opened again %s. Nothing was sent; call the tool again.",
+		kind, fav.DisplayName(), how)
+}
+
 // confirmText is confirm for an input call (tool, input in) that sends keys, text or mouse
 // events. A text the agent marked secret, typed on a device without TLS, asks regardless of
 // require_client_confirmation, with the TLS warning, as the app asks before it sends a password

@@ -1,16 +1,20 @@
 package mcpserver
 
 import (
+	"context"
 	"errors"
 	"image"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Srv-02/openlamt/internal/capture"
+	"github.com/Srv-02/openlamt/internal/favorites"
+	"github.com/Srv-02/openlamt/internal/kvm"
 	"github.com/Srv-02/openlamt/internal/kvm/kvmtest"
 )
 
@@ -280,6 +284,67 @@ func TestRecordAlwaysWriteErrorClosesSession(t *testing.T) {
 		t.Fatalf("new recording %q", np)
 	}
 	h.mustOK("kvm_screenshot", dev("NUC"))
+}
+
+// TestRecordAlwaysConnectReportsFailedRecording: kvm_connect on a session whose mandatory
+// recording failed by itself, before recordingFailed closed the session, reports the failure.
+// It neither reports success with the old file as its recording (the recording halted, its end
+// still runs) nor starts a new recording over it (the end is done), and it does not open KVM
+// again for a session whose client has closed meanwhile (that might use up a consent code)
+// (#214).
+func TestRecordAlwaysConnectReportsFailedRecording(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		ended, dead bool
+	}{{"halted", false, false}, {"ended", true, false}, {"halted, client closed", false, true}, {"ended, client closed", true, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			h, _, dir := alwaysHarness(t, redScreen())
+			p := h.mustOK("kvm_connect", dev("NUC"))["recording"].(string)
+			orig := h.srv.s.kvm.open
+			var opens atomic.Int32
+			h.srv.s.kvm.open = func(ctx context.Context, fav favorites.Favorite, o kvmOpen) (*kvm.Client, []string, error) {
+				opens.Add(1)
+				return orig(ctx, fav, o)
+			}
+			e := h.kvmEntry("NUC")
+			e.mu.Lock()
+			r, client := e.rec, e.client
+			// recordingFailed waits, as it does for the entry's lock that kvm_connect holds.
+			closeSession, release := r.failed, make(chan struct{})
+			r.failed = func() { <-release; closeSession() }
+			e.mu.Unlock()
+			// What watch does after a write error, up to recordingFailed.
+			r.halt(true)
+			if c.ended {
+				r.end("")
+			}
+			if r.running() == c.ended {
+				t.Fatalf("running = %v", r.running())
+			}
+			if c.dead {
+				_ = client.Close() // AMT ends the session meanwhile
+				<-client.Done()
+			}
+			text := h.mustFail("kvm_connect", dev("NUC"), "was closed because its recording failed")
+			if !strings.Contains(text, p) || !strings.Contains(text, "Call kvm_connect") {
+				t.Fatalf("%q", text)
+			}
+			if n := len(aviFiles(t, dir)); n != 1 {
+				t.Fatalf("%d video files: kvm_connect started a new recording", n)
+			}
+			if n := opens.Load(); n != 0 {
+				t.Fatalf("kvm_connect opened KVM %d times for a session whose recording failed", n)
+			}
+			close(release)
+			// watch may end without calling failed, when it sees the end of the recording
+			// first; recordingFailed closes the session once either way.
+			closeSession()
+			eventually(t, "session closed", func() bool { return h.kvmEntry("NUC") == nil })
+			if np, _ := h.mustOK("kvm_connect", dev("NUC"))["recording"].(string); np == "" || np == p {
+				t.Fatalf("new recording %q", np)
+			}
+		})
+	}
 }
 
 // TestRecordAlwaysIdleTimeoutClosesSession: a mandatory recording does not keep the session

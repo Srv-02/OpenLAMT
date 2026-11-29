@@ -283,7 +283,7 @@ func (s *server) kvmConnect(ctx context.Context, req *mcp.CallToolRequest, in kv
 				e.shut("")
 				return errNoRecording(err, true)
 			}
-			e.setRec(r) // replaces one that just failed; its session would close anyway
+			e.setRec(r) // replaces none, or one that ended without failing (connect refuses a failed one)
 		}
 		// The wake keys are input to the host: only with the tool group kvm_input (never in
 		// read_only).

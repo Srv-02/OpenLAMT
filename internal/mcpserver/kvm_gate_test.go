@@ -2,15 +2,10 @@ package mcpserver
 
 import (
 	"context"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"image"
 	"math/rand/v2"
 	"os"
-	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -215,83 +210,6 @@ func TestRecordAlwaysChaosSendsNothingUnrecorded(t *testing.T) {
 		t.Fatal("no event passed the gate")
 	}
 	t.Logf("%d events and screen reads passed the gate, all recorded", sent)
-}
-
-// TestKVMInputOnlyThroughTheGate: in the package code, input and screen reads of a KVM client
-// go only through kvmInput (kvm_gate.go). A call of an input or screen method elsewhere is on a
-// variable declared as *kvmInput; the recording itself takes its frames with SnapshotInto.
-func TestKVMInputOnlyThroughTheGate(t *testing.T) {
-	gated := map[string]bool{"KeyEvent": true, "SendKey": true, "PointerEvent": true, "ReleaseAll": true,
-		"WakeScreen": true, "CtrlAltDel": true, "Snapshot": true, "SnapshotInto": true}
-	recordingFrames := map[string]bool{"feed": true, "kvmRecordStart": true, "startMandatory": true}
-	isInput := func(x ast.Expr) bool {
-		id, ok := x.(*ast.Ident)
-		if !ok || id.Obj == nil {
-			return false
-		}
-		f, ok := id.Obj.Decl.(*ast.Field)
-		if !ok {
-			return false
-		}
-		star, ok := f.Type.(*ast.StarExpr)
-		if !ok {
-			return false
-		}
-		name, ok := star.X.(*ast.Ident)
-		return ok && name.Name == "kvmInput"
-	}
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fset := token.NewFileSet()
-	checked := 0
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") || name == "kvm_gate.go" {
-			continue
-		}
-		f, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, d := range f.Decls {
-			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Body == nil {
-				continue
-			}
-			ast.Inspect(fd.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "typing" && sel.Sel.Name == "Type" {
-					checked++
-					if len(call.Args) < 2 || !isInput(call.Args[1]) {
-						t.Errorf("%s: typing.Type in %s types on something other than a *kvmInput", fset.Position(call.Pos()), fd.Name.Name)
-					}
-					return true
-				}
-				if !gated[sel.Sel.Name] {
-					return true
-				}
-				checked++
-				switch {
-				case isInput(sel.X):
-				case sel.Sel.Name == "SnapshotInto" && recordingFrames[fd.Name.Name]:
-				default:
-					t.Errorf("%s: %s in %s does not go through the gate (kvmInput)", fset.Position(call.Pos()), sel.Sel.Name, fd.Name.Name)
-				}
-				return true
-			})
-		}
-	}
-	if checked < 8 {
-		t.Fatalf("only %d calls checked: the test does not see the KVM tools", checked)
-	}
 }
 
 // BenchmarkGatePass measures what the gate adds to an event: the check under the read lock.

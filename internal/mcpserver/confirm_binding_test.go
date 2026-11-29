@@ -154,3 +154,72 @@ func TestSecretAnswerIsBoundToItsText(t *testing.T) {
 		})
 	}
 }
+
+// TestMediaAnswersAreBoundToTheirTool (#217): media_boot_next (boot from the image at the next
+// start) and boot_from_iso (restart from it now) ask about the same mount. An answer for one is
+// refused for the other, and a media_mount answer holds for neither; each still runs with its
+// own answer.
+func TestMediaAnswersAreBoundToTheirTool(t *testing.T) {
+	files := newMediaFiles(t)
+	h := newHarness(t)
+	h.cfg.RequireClientConfirmation = true
+	h.manualAnswers = true
+	h.elicit = func(*mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		t.Error("the server asked by itself: the client answers on protocol 2026-07-28")
+		return &mcp.ElicitResult{Action: "decline"}, nil
+	}
+	f := h.addDevice("NUC", "192.0.2.10", false)
+	srv := addIDER(t, f)
+	h.start()
+
+	mountArgs := dev("NUC", "path", files.iso)
+	mountState := h.question("media_mount", mountArgs)
+	type answered struct {
+		text  string
+		isErr bool
+	}
+	ch := make(chan answered, 1)
+	go func() {
+		text, isErr := h.answer("media_mount", mountArgs, mountState)
+		ch <- answered{text, isErr}
+	}()
+	p := srv.AcceptSession(t)
+	t.Cleanup(p.Disconnect)
+	if r := <-ch; r.isErr {
+		t.Fatalf("media_mount: %s", r.text)
+	}
+
+	next, now := dev("NUC", "enabled", true), dev("NUC")
+	nextState := h.question("media_boot_next", next)
+	nowState := h.question("boot_from_iso", now)
+	for _, c := range []struct {
+		tool  string
+		args  map[string]any
+		state string
+	}{
+		{"boot_from_iso", now, nextState},
+		{"media_boot_next", next, nowState},
+		{"boot_from_iso", now, mountState},
+		{"media_boot_next", next, mountState},
+	} {
+		if text, isErr := h.answer(c.tool, c.args, c.state); !isErr || !strings.Contains(text, "changed while the question was open") {
+			t.Fatalf("%s ran with another call's answer: isError=%v %q", c.tool, isErr, text)
+		}
+	}
+	if pw := f.Powered(); len(pw) != 0 {
+		t.Fatalf("power actions after refused answers: %v", pw)
+	}
+	if e := h.mediaEntry("NUC"); e.bootNext {
+		t.Fatal("the boot option was set after a refused answer")
+	}
+
+	if text, isErr := h.answer("media_boot_next", next, nextState); isErr {
+		t.Fatalf("media_boot_next: %q", text)
+	}
+	if text, isErr := h.answer("boot_from_iso", now, nowState); isErr {
+		t.Fatalf("boot_from_iso: %q", text)
+	}
+	if pw := f.Powered(); len(pw) != 1 {
+		t.Fatalf("power actions %v", pw)
+	}
+}

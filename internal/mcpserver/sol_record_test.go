@@ -221,6 +221,14 @@ func TestSOLTranscriptRefusesConnectWithoutTranscript(t *testing.T) {
 			t.Fatalf("%d files, entry %v", n, h.solEntry("NUC"))
 		}
 	})
+	t.Run("device unreachable", func(t *testing.T) { // openRedirection fails: the new file goes away again
+		h, _, dir := solAlwaysHarness(t)
+		delete(h.devices, "192.0.2.10")
+		h.mustFail("sol_connect", dev("NUC"), "no route to host")
+		if n := len(logFiles(t, dir)); n != 0 || h.solEntry("NUC") != nil {
+			t.Fatalf("%d files, entry %v", n, h.solEntry("NUC"))
+		}
+	})
 	t.Run("consent", func(t *testing.T) {
 		h, d, dir := solCaptureHarness(t, true, func(h *harness) {
 			f := h.devices["192.0.2.10"]
@@ -411,4 +419,161 @@ func TestSOLTranscriptOffChangesNothing(t *testing.T) {
 	if n := len(logFiles(t, dir)) + len(logFiles(t, filepath.Join(home, "OpenLAMT"))); n != 0 {
 		t.Fatalf("%d transcript files", n)
 	}
+}
+
+// failTranscript makes the transcript of the open session of NUC fail at its next write.
+func failTranscript(h *harness) *solConn {
+	c := h.solEntry("NUC").client
+	_ = c.solLog.f.Close() // f is never reassigned: closing it here is no data race
+	return c
+}
+
+// ended reports whether the session of NUC ended.
+func solEnded(h *harness) bool {
+	e := h.solEntry("NUC")
+	if e == nil {
+		return false
+	}
+	ended, _ := e.out.state()
+	return ended
+}
+
+// TestSOLTranscriptWriteErrorClosesSession: a transcript that fails closes the session: no input
+// reaches the device, the agent reads why, and sol_connect opens a new session (#210).
+func TestSOLTranscriptWriteErrorClosesSession(t *testing.T) {
+	const closed = "was closed because its transcript failed"
+	t.Run("output", func(t *testing.T) {
+		h, d, _ := solAlwaysHarness(t)
+		d.accept()
+		path := h.mustOK("sol_connect", dev("NUC"))["transcript"].(string)
+		p := d.peer()
+		got := collectPeer(p)
+		failTranscript(h)
+		p.Data(t, []byte("x\n"))
+		eventually(t, "the end of the session", func() bool { return solEnded(h) })
+		for _, tool := range []struct {
+			name string
+			args map[string]any
+		}{{"sol_type_text", dev("NUC", "text", "ls")}, {"sol_send_keys", dev("NUC", "keys", []string{"Enter"})}} {
+			text := h.mustFail(tool.name, tool.args, closed)
+			if !strings.Contains(text, "a write error") || strings.Count(text, path) != 1 || !strings.Contains(text, "Call sol_connect") {
+				t.Fatalf("%s: %q", tool.name, text)
+			}
+		}
+		_, out := h.solRead(dev("NUC", "offset", 0))
+		if out["ended"] != true || out["text"] != nil && out["text"] != "" || !strings.Contains(out["end_reason"].(string), "Its transcript failed") {
+			t.Fatalf("sol_read %v", out)
+		}
+		if b := <-got; len(b) != 0 {
+			t.Fatalf("device got %q", b)
+		}
+		d.accept()
+		again := h.mustOK("sol_connect", dev("NUC"))
+		if again["already_open"] != false || again["transcript"] == path {
+			t.Fatalf("%v", again)
+		}
+		p = d.peer()
+		h.mustOK("sol_type_text", dev("NUC", "text", "ok"))
+		if s := expectData(t, p); s != "ok" {
+			t.Fatalf("new peer got %q", s)
+		}
+		answerEnd(p)
+		h.mustOK("sol_disconnect", dev("NUC"))
+	})
+	t.Run("input", func(t *testing.T) {
+		h, d, _ := solAlwaysHarness(t)
+		d.accept()
+		h.mustOK("sol_connect", dev("NUC"))
+		got := collectPeer(d.peer())
+		failTranscript(h)
+		h.mustFail("sol_type_text", dev("NUC", "text", "ls"), "transcript failed")
+		eventually(t, "the end of the session", func() bool { return solEnded(h) })
+		if b := <-got; len(b) != 0 {
+			t.Fatalf("device got %q", b)
+		}
+	})
+	t.Run("reconnect while failed", func(t *testing.T) {
+		h, d, _ := solAlwaysHarness(t)
+		d.accept()
+		first := h.mustOK("sol_connect", dev("NUC"))["transcript"].(string)
+		p := d.peer()
+		go collectPeer(p)
+		c := failTranscript(h)
+		p.Data(t, []byte("x\n"))
+		eventually(t, "the failure", func() bool { return c.failure() != nil })
+		d.accept()
+		again := h.mustOK("sol_connect", dev("NUC"))
+		if again["already_open"] != false || again["transcript"] == first {
+			t.Fatalf("%v", again)
+		}
+		select {
+		case <-c.Done():
+		default:
+			t.Fatal("the failed client still runs after sol_connect")
+		}
+		answerEnd(d.peer())
+		h.mustOK("sol_disconnect", dev("NUC"))
+	})
+	t.Run("still broken", func(t *testing.T) {
+		h, d, dir := solAlwaysHarness(t)
+		d.accept()
+		h.mustOK("sol_connect", dev("NUC"))
+		p := d.peer()
+		go collectPeer(p)
+		p.Data(t, []byte("old\n"))
+		awaitOutput(t, h, 4)
+		failTranscript(h)
+		p.Data(t, []byte("x\n"))
+		eventually(t, "the end of the session", func() bool { return solEnded(h) })
+		file := filepath.Join(dir, "a-file")
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h.srv.s.cfg.CaptureFolder = filepath.Join(file, "logs")
+		h.mustFail("sol_connect", dev("NUC"), "could not start")
+		_, out := h.solRead(dev("NUC", "offset", 0))
+		if out["text"] != "old\n" {
+			t.Fatalf("sol_read %v", out)
+		}
+	})
+}
+
+// TestSOLTranscriptWriteErrorStopsTypingAtTheNextChunk: input in progress stops at the chunk
+// after the failure; the device got only the first chunk.
+func TestSOLTranscriptWriteErrorStopsTypingAtTheNextChunk(t *testing.T) {
+	h, d, _ := solAlwaysHarness(t)
+	d.accept()
+	h.mustOK("sol_connect", dev("NUC"))
+	p := d.peer()
+	got := collectPeer(p)
+	c := h.solEntry("NUC").client
+	first := true
+	c.solLog.onChunk = func(int) {
+		if !first {
+			return
+		}
+		first = false
+		_ = c.solLog.f.Close()
+		_, _ = p.Conn().Write(p.DataMsg([]byte("x\n")))
+		for end := time.Now().Add(10 * time.Second); c.failure() == nil && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	h.mustFail("sol_type_text", dev("NUC", "text", strings.Repeat("a", 2500)), "transcript failed")
+	if b := <-got; string(b) != strings.Repeat("a", 1000) {
+		t.Fatalf("device got %d bytes", len(b))
+	}
+}
+
+// TestSOLEndedErrorWithoutClient: an entry before its first open is not alive and shuts without
+// a client.
+func TestSOLEndedErrorWithoutClient(t *testing.T) {
+	e := &solEntry{device: "NUC", out: newSOLBuffer(solBufferSize)}
+	if e.alive() {
+		t.Fatal("alive without client")
+	}
+	if err := e.endedError(); err == nil || !isRefusal(err) || !strings.Contains(err.Error(), "has ended") {
+		t.Fatalf("%v", err)
+	}
+	e.shut("x")
 }

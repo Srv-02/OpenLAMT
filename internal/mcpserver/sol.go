@@ -56,9 +56,10 @@ func noSOLSession(fav favorites.Favorite) error {
 	return refuse("No serial console (SOL) session is open for %q: call sol_connect first.", fav.DisplayName())
 }
 
-// alive reports whether the client runs.
+// alive reports whether the client runs and its transcript has not failed (a failed transcript
+// closes the client, but the session counts as over from the failure on).
 func (e *solEntry) alive() bool {
-	if e.client == nil {
+	if e.client == nil || e.client.failure() != nil {
 		return false
 	}
 	select {
@@ -71,6 +72,9 @@ func (e *solEntry) alive() bool {
 
 // endedError refuses input to a session that has ended; the caller holds e.mu.
 func (e *solEntry) endedError() error {
+	if f := e.client.failure(); f != nil {
+		return solFailedRefusal(e.device, f)
+	}
 	_, endErr := e.out.state()
 	reason := solEndReason(endErr)
 	if reason == "" {
@@ -120,6 +124,7 @@ func (m *solManager) connect(ctx context.Context, fav favorites.Favorite, code c
 		}
 		already := e.alive()
 		if !already {
+			_ = e.client.Close() // the transcript may have failed while the client still runs
 			if e.pumpDone != nil {
 				<-e.pumpDone // the old client is done, so its pump returns at once
 			}
@@ -237,7 +242,11 @@ func (m *solManager) closeAll() {
 
 // solEndReason is why a session ended, for the agent; empty after a Close of ours.
 func solEndReason(err error) string {
+	var te *solTranscriptError
 	switch {
+	case errors.As(err, &te):
+		return "Its transcript failed (" + te.Error() + "), and the server configuration (capture.record_always) allows no serial console session without one. " +
+			"The transcript so far: " + te.path + "."
 	case err == nil, errors.Is(err, sol.ErrClosed):
 		return ""
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
@@ -314,7 +323,9 @@ func (b *solBuffer) pump(c *solConn, done chan struct{}) {
 	}
 	<-c.Done() // Read may return io.EOF while Close still runs; Err is final only then
 	err := c.Err()
-	if err == nil {
+	if f := c.failure(); f != nil {
+		err = f // the close that ended the session came from the failed transcript
+	} else if err == nil {
 		err = sol.ErrClosed
 	}
 	c.finish(solEndReason(err))

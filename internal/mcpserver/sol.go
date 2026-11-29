@@ -13,16 +13,16 @@ import (
 	"github.com/Srv-02/openlamt/internal/sol"
 )
 
-// solOpener opens a SOL session to the host and user of fav with the consent code (may be
-// empty). agreed: the person in the MCP client agreed to turn SOL on (see server.mayEnable).
-type solOpener func(ctx context.Context, fav favorites.Favorite, code consentCode, agreed bool) (*sol.Client, []string, error)
-
 // solManager keeps one serial console (SOL) session per device across tool calls, like
 // kvmManager: sol_connect opens it, the other SOL tools use it, an idle session is closed after
 // the idle timeout, and Close ends all of them. A session that ended stays ended until
 // sol_connect, so output is never lost to a silent reopen; its buffered output stays readable.
 //
-// Lock order: an entry's mu may be held while taking m.mu, never the other way round.
+// Lock order: an entry's mu may be held while taking m.mu, never the other way round. Input
+// takes, in this order, the entry's mu, the transcript's mu (solTranscript.input) and the socket
+// write lock of sol.Client. solBuffer.mu is a leaf and never held with the transcript's mu. The
+// pump, the transcript's line timer and its onFail hold no entry lock; shut waits for the pump
+// while it holds the entry's mu, and no input is in flight then, because input holds it too.
 type solManager struct {
 	mu      sync.Mutex
 	entries map[string]*solEntry // by favKey
@@ -34,13 +34,13 @@ type solManager struct {
 
 // solEntry is the SOL session of one device.
 type solEntry struct {
-	mu       sync.Mutex  // serializes connect, writes and the cursor; never held while sol_read waits
-	key      string      // favKey of the device
-	device   string      // favorite name, for messages
-	client   *sol.Client // nil only before the first open
-	warnings []string    // of the last open, e.g. no TLS
-	tls      bool        // the open session uses TLS (the favorite may have changed since)
-	removed  bool        // disconnected, idle or shut down: the entry is no longer in the manager
+	mu       sync.Mutex // serializes connect, writes and the cursor; never held while sol_read waits
+	key      string     // favKey of the device
+	device   string     // favorite name, for messages
+	client   *solConn   // nil only before the first open
+	warnings []string   // of the last open, e.g. no TLS
+	tls      bool       // the open session uses TLS (the favorite may have changed since)
+	removed  bool       // disconnected, idle or shut down: the entry is no longer in the manager
 	lastUsed time.Time
 	timer    *time.Timer
 	out      *solBuffer    // the console output of every session of this entry
@@ -80,12 +80,14 @@ func (e *solEntry) endedError() error {
 		e.device, strings.TrimSuffix(reason, "."))
 }
 
-// shut closes the client and waits for its pump; the caller holds e.mu.
-func (e *solEntry) shut() {
+// shut closes the client and waits for its pump; why ends the transcript. The caller holds
+// e.mu.
+func (e *solEntry) shut(why string) {
 	if e.timer != nil {
 		e.timer.Stop()
 	}
 	if e.client != nil {
+		e.client.closing(why)
 		_ = e.client.Close()
 	}
 	if e.pumpDone != nil {
@@ -189,11 +191,12 @@ func (m *solManager) expire(e *solEntry) {
 		return
 	}
 	m.remove(e)
-	e.shut()
+	e.shut("the idle timeout")
 }
 
-// disconnect closes and removes the session of the device of fav; it reports whether there was one.
-func (m *solManager) disconnect(fav favorites.Favorite) bool {
+// disconnect closes and removes the session of the device of fav, for the reason why (the end
+// note of its transcript); it reports whether there was one.
+func (m *solManager) disconnect(fav favorites.Favorite, why string) bool {
 	m.mu.Lock()
 	e := m.entries[favKey(fav)]
 	m.mu.Unlock()
@@ -206,7 +209,7 @@ func (m *solManager) disconnect(fav favorites.Favorite) bool {
 		return false
 	}
 	m.remove(e)
-	e.shut()
+	e.shut(why)
 	return true
 }
 
@@ -226,7 +229,7 @@ func (m *solManager) closeAll() {
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			e.removed = true
-			e.shut()
+			e.shut("the server stopped")
 		})
 	}
 	wg.Wait()
@@ -295,12 +298,14 @@ func (b *solBuffer) finish(err error) {
 }
 
 // pump copies the output of c into b until the session ends, then records why and closes done.
-func (b *solBuffer) pump(c *sol.Client, done chan struct{}) {
+// The transcript of c gets the output first; b gets only what the transcript took, so the agent
+// never reads output that is not in the transcript. At the end the pump finishes the transcript.
+func (b *solBuffer) pump(c *solConn, done chan struct{}) {
 	defer close(done)
 	p := make([]byte, 32<<10)
 	for {
 		n, err := c.Read(p)
-		if n > 0 {
+		if n > 0 && c.output(p[:n]) {
 			b.append(p[:n])
 		}
 		if err != nil {
@@ -312,6 +317,7 @@ func (b *solBuffer) pump(c *sol.Client, done chan struct{}) {
 	if err == nil {
 		err = sol.ErrClosed
 	}
+	c.finish(solEndReason(err))
 	b.finish(err)
 }
 

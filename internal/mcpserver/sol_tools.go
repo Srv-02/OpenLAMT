@@ -12,7 +12,6 @@ import (
 
 	"github.com/Srv-02/openlamt/internal/amt"
 	"github.com/Srv-02/openlamt/internal/favorites"
-	"github.com/Srv-02/openlamt/internal/sol"
 )
 
 // Limits of the SOL tools.
@@ -23,21 +22,6 @@ const (
 	maxSOLText     = 4000 // characters per sol_type_text call
 	maxSOLKeys     = 50
 )
-
-// openSOL opens a SOL session to the device of fav: login check, consent with code. The WS-Man
-// session is closed again; the SOL client has its own socket.
-func (s *server) openSOL(ctx context.Context, fav favorites.Favorite, code consentCode, agreed bool) (*sol.Client, []string, error) {
-	sess, warnings, err := s.openRedirection(ctx, fav, agreed)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer sess.Close()
-	c, err := sess.OpenSOL(ctx, code)
-	if err != nil {
-		return nil, nil, &redirOpenError{kind: "sol", err: s.offError(err, "sol_connect")}
-	}
-	return c, warnings, nil
-}
 
 func (s *server) registerSOL(srv *mcp.Server) {
 	view, input := s.cfg.Enabled(GroupRead), s.cfg.Enabled(GroupKVMInput)
@@ -136,7 +120,7 @@ func (s *server) solDisconnect(_ context.Context, _ *mcp.CallToolRequest, in dev
 	if err != nil {
 		return nil, kvmDisconnectOutput{}, err
 	}
-	return nil, kvmDisconnectOutput{Device: fav.DisplayName(), Closed: s.sol.disconnect(fav)}, nil
+	return nil, kvmDisconnectOutput{Device: fav.DisplayName(), Closed: s.sol.disconnect(fav, "sol_disconnect")}, nil
 }
 
 // --- sol_read
@@ -245,13 +229,14 @@ func (s *server) confirmSOL(req *mcp.CallToolRequest, fav favorites.Favorite, wh
 	return s.confirmText(req, fav, what, secret, tls)
 }
 
-// solWrite sends p to the running session of the device of fav in one Write.
-func (s *server) solWrite(fav favorites.Favorite, p []byte) error {
+// solWrite sends p to the running session of the device of fav through the gate (solConn.send);
+// kind says how the transcript records it, keys are the key names for solKindKeys.
+func (s *server) solWrite(fav favorites.Favorite, p []byte, kind solInputKind, keys []string) error {
 	return s.sol.use(fav, func(e *solEntry) error {
 		if !e.alive() {
 			return e.endedError()
 		}
-		_, err := e.client.Write(p)
+		_, err := e.client.send(p, kind, keys)
 		return err
 	})
 }
@@ -323,7 +308,11 @@ func (s *server) solTypeText(_ context.Context, req *mcp.CallToolRequest, in sol
 		return res, solTypeOutput{}, err
 	}
 	p := []byte(strings.ReplaceAll(text, "\n", "\r"))
-	if err := s.solWrite(fav, p); err != nil {
+	kind := solKindText
+	if in.Secret {
+		kind = solKindSecret
+	}
+	if err := s.solWrite(fav, p, kind, nil); err != nil {
 		return nil, solTypeOutput{}, err
 	}
 	return nil, solTypeOutput{Device: fav.DisplayName(), SentBytes: len(p), EnterPresses: enters}, nil
@@ -361,7 +350,7 @@ func (s *server) solSendKeys(_ context.Context, req *mcp.CallToolRequest, in sol
 	if res, err := s.confirmSOL(req, fav, "press "+list+" on the serial console", false); res != nil || err != nil {
 		return res, sendKeysOutput{}, err
 	}
-	if err := s.solWrite(fav, p); err != nil {
+	if err := s.solWrite(fav, p, solKindKeys, names); err != nil {
 		return nil, sendKeysOutput{}, err
 	}
 	return nil, sendKeysOutput{Device: fav.DisplayName(), Sent: len(names)}, nil

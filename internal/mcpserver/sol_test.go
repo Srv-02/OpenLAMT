@@ -576,7 +576,7 @@ func TestSOLIdleTimeoutAndClose(t *testing.T) {
 	answerEnd(dg.peer())
 	c1, c2 := h.solEntry("NUC").client, h.solEntry("Lab").client
 	h.srv.Close()
-	for _, c := range []*sol.Client{c1, c2} {
+	for _, c := range []*solConn{c1, c2} {
 		select {
 		case <-c.Done():
 		default:

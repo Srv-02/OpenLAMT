@@ -203,8 +203,9 @@ type errorfer interface {
 	Errorf(format string, args ...any)
 }
 
-// hook sends without blocking. A full channel fails the test: the hook runs on the test
-// goroutine, the only reader, so a blocking send would hang the test against itself.
+// hook sends without blocking. A full channel fails the test instead: on the test goroutine,
+// the only reader, a blocking send would hang the test against itself; from a background
+// goroutine (prober reports) it turns a silent block into a reported failure.
 func hook[T any](t errorfer, ch chan<- T, v T) {
 	select {
 	case ch <- v:

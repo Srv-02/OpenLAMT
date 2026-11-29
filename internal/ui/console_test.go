@@ -104,7 +104,7 @@ func (h *consoleHarness) accept(t *testing.T) {
 
 func (h *consoleHarness) peer(t *testing.T) *soltest.Peer {
 	t.Helper()
-	p, ok := takeWithin(h.peers, 2*time.Second*raceScale)
+	p, ok := takeWithin(h.peers, uiTimeout)
 	if !ok {
 		t.Fatal("no SOL session")
 	}

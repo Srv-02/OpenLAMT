@@ -64,7 +64,7 @@ func newStart(t *testing.T) *startHarness {
 // behind the Fyne-thread work (the wait runs the queued fyne.Do callbacks on the test goroutine).
 func (h *startHarness) waitEnded(t *testing.T) {
 	t.Helper()
-	if _, ok := takeWithin(h.ended, 2*time.Second*raceScale); !ok {
+	if _, ok := takeWithin(h.ended, uiTimeout); !ok {
 		t.Fatal("attempt did not end")
 	}
 }
@@ -80,7 +80,7 @@ func (h *startHarness) waitCfg(t *testing.T) amt.Config {
 	t.Helper()
 	var cfg amt.Config
 	var err error
-	if !uiWait(2*time.Second*raceScale, func() bool {
+	if !uiWait(uiTimeout, func() bool {
 		select {
 		case cfg = <-h.opened:
 			return true
@@ -100,7 +100,7 @@ func (h *startHarness) waitCfg(t *testing.T) amt.Config {
 
 func (h *startHarness) waitReload(t *testing.T) {
 	t.Helper()
-	if _, ok := takeWithin(h.reloaded, 2*time.Second*raceScale); !ok {
+	if _, ok := takeWithin(h.reloaded, uiTimeout); !ok {
 		t.Fatal("list not reloaded")
 	}
 }
@@ -712,7 +712,7 @@ func TestClosingTheWindowStopsTheProbe(t *testing.T) {
 	mgr := favorites.NewManager(favorites.NewStore(filepath.Join(t.TempDir(), "favorites.json")), keys)
 	s := NewStartWindow(a, mgr, keys, session.ConnectFake(&session.Fake{FP: fp}))
 	s.win.Close()
-	if _, ok := takeWithin(s.prober.Done(), 2*time.Second*raceScale); !ok {
+	if _, ok := takeWithin(s.prober.Done(), uiTimeout); !ok {
 		t.Fatal("background probe still running after the window closed")
 	}
 }

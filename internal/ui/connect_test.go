@@ -74,7 +74,7 @@ func (h *harness) waitOpened(t *testing.T) opened {
 	t.Helper()
 	var o opened
 	var err error
-	if !uiWait(2*time.Second*raceScale, func() bool {
+	if !uiWait(uiTimeout, func() bool {
 		select {
 		case o = <-h.opened:
 			return true
@@ -97,7 +97,7 @@ func (h *harness) waitError(t *testing.T) error {
 	var o opened
 	var err error
 	var gotSession bool
-	if !uiWait(2*time.Second*raceScale, func() bool {
+	if !uiWait(uiTimeout, func() bool {
 		select {
 		case err = <-h.errs:
 			return true
@@ -118,7 +118,7 @@ func (h *harness) waitError(t *testing.T) error {
 
 func (h *harness) waitDone(t *testing.T) {
 	t.Helper()
-	if _, ok := takeWithin(h.done, 2*time.Second*raceScale); !ok {
+	if _, ok := takeWithin(h.done, uiTimeout); !ok {
 		t.Fatal("onDone not called")
 	}
 }

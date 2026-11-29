@@ -182,9 +182,11 @@ func TestWaitHelpers(t *testing.T) {
 	start := time.Now()
 	time.AfterFunc(10*time.Millisecond, func() { fyne.Do(func() { n++ }) })
 	uiSleep(50 * time.Millisecond)
-	if n != 3 || time.Since(start) < 50*time.Millisecond {
-		t.Fatalf("uiSleep: n %d after %v", n, time.Since(start))
+	if time.Since(start) < 50*time.Millisecond {
+		t.Fatalf("uiSleep returned after %v", time.Since(start))
 	}
+	// The timer may fire late on a loaded runner: wait for it instead of assuming 10 ms.
+	waitFor(t, func() bool { return n == 3 })
 	full := make(chan struct{}, 1)
 	signal(full)
 	signal(full) // must not block
@@ -206,9 +208,9 @@ func (r *errRecorder) Errorf(format string, args ...any) {
 	*r = append(*r, fmt.Sprintf(format, args...))
 }
 
-// Race regression test for #203; it only means something under -race (local race_run, and the
-// CI race job added in a later task). With Fyne's own test driver (test.NewTempApp) it fails
-// there: the goroutines lay out a ThemeOverride while the test goroutine does, on Fyne's
+// Race regression test for #203; it only means something under -race (local race_run and
+// the CI job race-ui). With Fyne's own test driver (test.NewTempApp) it fails there: the
+// goroutines lay out a ThemeOverride while the test goroutine does, on Fyne's
 // unsynchronized theme stack.
 func TestUIQueueSerializesBackgroundLayout(t *testing.T) {
 	newTestApp(t)

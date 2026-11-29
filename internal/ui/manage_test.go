@@ -57,7 +57,7 @@ func newManageHarnessTLS(t *testing.T, dev *session.Fake, useTLS bool) *manageHa
 // wait applies the next read result on the test goroutine.
 func (h *manageHarness) wait(t *testing.T) {
 	t.Helper()
-	f, ok := takeWithin(h.loaded, 2*time.Second*raceScale)
+	f, ok := takeWithin(h.loaded, uiTimeout)
 	if !ok {
 		t.Fatal("no read result")
 	}

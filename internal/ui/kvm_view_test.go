@@ -316,7 +316,7 @@ func TestViewReusesBuffersAndFollowsResize(t *testing.T) {
 	h.v.onFrame = func() { signal(shown) }
 	h.attach(c)
 	for h.v.front == nil || h.v.front.Rect.Dx() != 64 {
-		if _, ok := takeWithin(shown, 2*time.Second*raceScale); !ok {
+		if _, ok := takeWithin(shown, uiTimeout); !ok {
 			t.Fatal("resized frame not shown")
 		}
 	}

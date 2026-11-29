@@ -339,7 +339,7 @@ func TestProberFollowsTheFavoritesOfTheWindow(t *testing.T) {
 	h.keys.Set("device.example.com", "admin", "secret-1")
 	h.keys.SetFingerprint("device.example.com", "admin", fp)
 	addFavorites(t, h, favorites.Favorite{Host: "device.example.com", Username: "admin", UseTLS: true})
-	k, ok := takeWithin(got, 2*time.Second*raceScale)
+	k, ok := takeWithin(got, uiTimeout)
 	if !ok {
 		t.Fatal("reload did not start a probe")
 	}

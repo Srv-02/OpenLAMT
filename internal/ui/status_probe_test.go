@@ -249,7 +249,7 @@ func TestProberStopsAndReportsNothingAfterStop(t *testing.T) {
 	h.p.Start()
 	uiSleep(20 * time.Millisecond) // the probe waits at the gate
 	h.p.Stop()
-	if _, ok := takeWithin(h.p.Done(), 2*time.Second*raceScale); !ok {
+	if _, ok := takeWithin(h.p.Done(), uiTimeout); !ok {
 		t.Fatal("prober did not stop")
 	}
 	close(gate)

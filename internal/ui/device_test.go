@@ -450,7 +450,7 @@ func biosHarness(t *testing.T, consent bool) (*deviceHarness, chan func(string, 
 
 func recvAnswer(t *testing.T, asked chan func(string, bool)) func(string, bool) {
 	t.Helper()
-	a, ok := takeWithin(asked, 2*time.Second*raceScale)
+	a, ok := takeWithin(asked, uiTimeout)
 	if !ok {
 		t.Fatal("no consent dialog")
 	}
@@ -520,7 +520,7 @@ func TestRebootToBIOSConsentEndsWithWindow(t *testing.T) {
 	recv(t, h.closed)
 	stopped := make(chan struct{})
 	go func() { h.d.poller.Stop(); close(stopped) }()
-	if _, ok := takeWithin(stopped, 2*time.Second*raceScale); !ok {
+	if _, ok := takeWithin(stopped, uiTimeout); !ok {
 		t.Fatal("poller held by the consent dialog after close")
 	}
 	if !hidden.Load() || len(h.dev.Powered()) != 0 || len(h.errs) != 0 {

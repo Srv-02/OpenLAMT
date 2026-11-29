@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"fyne.io/fyne/v2/test"
 	models "github.com/device-management-toolkit/go-wsman-messages/v2/pkg/wsman/cim/models"
@@ -36,7 +35,7 @@ func newManageDevice(t *testing.T, dev *session.Fake) *manageDevice {
 // wait applies the next read result of device management.
 func (h *manageDevice) wait(t *testing.T) {
 	t.Helper()
-	f, ok := takeWithin(h.loaded, 2*time.Second*raceScale)
+	f, ok := takeWithin(h.loaded, uiTimeout)
 	if !ok {
 		t.Fatal("no read result")
 	}

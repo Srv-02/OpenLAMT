@@ -583,6 +583,26 @@ const (
 	wheelDown kvm.Button = 1 << 4
 )
 
+// mouseWhat describes the mouse call in, with point (where x and y are) after the coordinates
+// when it is not empty.
+func mouseWhat(in mouseInput, point string) string {
+	what := fmt.Sprintf("%s at %d,%d", in.Action, in.X, in.Y)
+	if point != "" {
+		what += " " + point
+	}
+	switch in.Action {
+	case "click", "double_click", "down", "up":
+		name := in.Button
+		if name == "" {
+			name = "left"
+		}
+		what += " (" + name + " button)"
+	case "scroll":
+		what += fmt.Sprintf(" (%d)", in.Amount)
+	}
+	return what
+}
+
 func (s *server) kvmMouse(ctx context.Context, req *mcp.CallToolRequest, in mouseInput, rec *record) (*mcp.CallToolResult, mouseOutput, error) {
 	rec.device = in.Device
 	switch in.Action {
@@ -600,28 +620,29 @@ func (s *server) kvmMouse(ctx context.Context, req *mcp.CallToolRequest, in mous
 	if in.Action == "scroll" && (in.Amount == 0 || in.Amount > maxScrollClick || in.Amount < -maxScrollClick) {
 		return nil, mouseOutput{}, refuse("scroll needs amount between -%d and %d, not 0 (positive scrolls down).", maxScrollClick, maxScrollClick)
 	}
-	what := fmt.Sprintf("%s at %d,%d", in.Action, in.X, in.Y)
-	switch in.Action {
-	case "click", "double_click", "down", "up":
-		name := in.Button
-		if name == "" {
-			name = "left"
-		}
-		what += " (" + name + " button)"
-	case "scroll":
-		what += fmt.Sprintf(" (%d)", in.Amount)
-	}
-	rec.action = what
+	rec.action = mouseWhat(in, "")
 	fav, err := s.lookup(in.Device)
 	if err != nil {
 		return nil, mouseOutput{}, err
 	}
-	tls, res, err := s.confirmInput(req, fav, "kvm_mouse", in, "use the mouse: "+what, false)
+	// x and y are pixels of the last screenshot: the question names its size, and the answer
+	// holds only for it (#222), here and when the events go out.
+	iw, ih := s.kvm.imageSize(fav)
+	point := "in screen pixels (no screenshot yet)"
+	if iw > 0 && ih > 0 {
+		point = fmt.Sprintf("in the last screenshot (%dx%d pixels)", iw, ih)
+	}
+	bound := withState{Input: in, State: fmt.Sprintf("screenshot %dx%d", iw, ih)}
+	tls, res, err := s.confirmInput(req, fav, "kvm_mouse", bound, "use the mouse: "+mouseWhat(in, point), false)
 	if res != nil || err != nil {
 		return res, mouseOutput{}, err
 	}
 	var out mouseOutput
 	err = s.kvm.use(ctx, fav, &tls, func(e *kvmEntry, c *kvmInput) error {
+		if e.imgW != iw || e.imgH != ih {
+			return refuse("A kvm_screenshot of another size ran while the call waited, so x and y would point somewhere else. " +
+				"Nothing was sent; call kvm_mouse again with x and y in the last screenshot.")
+		}
 		w, h := c.Size()
 		x, y := screenPoint(in.X, in.Y, e.imgW, e.imgH, w, h)
 		send := func(b kvm.Button) error { return c.PointerEvent(x, y, b) }

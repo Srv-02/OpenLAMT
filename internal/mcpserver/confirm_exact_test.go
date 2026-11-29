@@ -17,6 +17,7 @@ type exactHarness struct {
 	*harness
 	proto   string
 	between func()
+	asked   []string // the questions the server asked by itself (oldProtocol)
 }
 
 func newExactHarness(t *testing.T, proto string) *exactHarness {
@@ -24,10 +25,11 @@ func newExactHarness(t *testing.T, proto string) *exactHarness {
 	h.cfg.RequireClientConfirmation = true
 	h.protocol = proto
 	h.manualAnswers = proto == ""
-	h.elicit = func(*mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	h.elicit = func(r *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		if proto == "" {
 			t.Error("the server asked by itself: the client answers on protocol 2026-07-28")
 		}
+		h.asked = append(h.asked, r.Params.Message)
 		if f := h.between; f != nil {
 			h.between = nil
 			f()
@@ -84,5 +86,72 @@ func TestTypeTextAnswerIsBoundToTheLayout(t *testing.T) {
 				t.Fatalf("the next call: isError=%v %q", isErr, text)
 			}
 		})
+	}
+}
+
+// TestMouseAnswerIsBoundToTheScreenshotSize (#222): kvm_mouse maps x and y through the size of
+// the last screenshot, which the question shows. A screenshot of another size while the
+// question is open refuses the answer, and no pointer event goes out.
+func TestMouseAnswerIsBoundToTheScreenshotSize(t *testing.T) {
+	for _, proto := range protocols {
+		t.Run(protoName(proto), func(t *testing.T) {
+			h := newExactHarness(t, proto)
+			f := h.addDevice("NUC", "192.0.2.10", true)
+			srv := addKVM(t, f, kvmtest.Options{Width: 200, Height: 100, Updates: [][]byte{solidUpdate(200, 100, red565)}})
+			h.start()
+			h.mustOK("kvm_connect", dev("NUC"))
+			h.screenshot(dev("NUC", "max_width", 100))
+
+			args := dev("NUC", "action", "click", "x", 50, "y", 25)
+			text, isErr := h.callWithChange("kvm_mouse", args, func() {
+				if proto == "" {
+					h.screenshot(dev("NUC"))
+					return
+				}
+				// The server waits for the answer here, so no tool call can run: change the
+				// size as a parallel kvm_screenshot would.
+				e := h.kvmEntry("NUC")
+				e.mu.Lock()
+				e.imgW, e.imgH = 200, 100
+				e.mu.Unlock()
+			})
+			if !isErr || !strings.Contains(text, "changed while the question was open") {
+				t.Fatalf("screenshot size changed while asked: isError=%v %q", isErr, text)
+			}
+			if proto != "" && (len(h.asked) != 1 || !strings.Contains(h.asked[0], "click at 50,25 in the last screenshot (100x50 pixels)")) {
+				t.Fatalf("asked %q", h.asked)
+			}
+			time.Sleep(200 * time.Millisecond)
+			if ev := pointerEvents(srv); len(ev) != 0 {
+				t.Fatalf("pointer events after a refused answer: %v", ev)
+			}
+			// The next call asks about the new size and clicks there.
+			if text, isErr := h.callWithChange("kvm_mouse", args, func() {}); isErr || !strings.Contains(text, `"screen_x":50`) {
+				t.Fatalf("the next call: isError=%v %q", isErr, text)
+			}
+		})
+	}
+}
+
+// TestMouseRefusesAScreenshotSizeChangedBeforeSending (#222): the size the call was checked for
+// is checked again when the events go out; a screenshot of another size in between refuses.
+func TestMouseRefusesAScreenshotSizeChangedBeforeSending(t *testing.T) {
+	h := newHarness(t)
+	f := h.addDevice("NUC", "192.0.2.10", true)
+	srv := addKVM(t, f, kvmtest.Options{Width: 200, Height: 100, Updates: [][]byte{solidUpdate(200, 100, red565)}})
+	h.start()
+	h.mustOK("kvm_connect", dev("NUC"))
+	h.screenshot(dev("NUC", "max_width", 100))
+	h.srv.s.kvm.onCall = func(step string) {
+		if step != "input" {
+			return
+		}
+		e := h.kvmEntry("NUC") // the entry's mu is held: set the size as a screenshot would
+		e.imgW, e.imgH = 200, 100
+	}
+	h.mustFail("kvm_mouse", dev("NUC", "action", "click", "x", 50, "y", 25), "kvm_screenshot of another size")
+	time.Sleep(200 * time.Millisecond)
+	if ev := pointerEvents(srv); len(ev) != 0 {
+		t.Fatalf("pointer events after the size changed: %v", ev)
 	}
 }

@@ -438,6 +438,20 @@ func (m *kvmManager) sessionTLS(fav favorites.Favorite) (tls, ok bool) {
 	return e.tls, !e.removed && e.alive()
 }
 
+// imageSize returns the size of the last screenshot of the device of fav, which kvm_mouse maps x
+// and y through; 0, 0 before the first one.
+func (m *kvmManager) imageSize(fav favorites.Favorite) (w, h int) {
+	m.mu.Lock()
+	e := m.entries[favKey(fav)]
+	m.mu.Unlock()
+	if e == nil {
+		return 0, 0
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.imgW, e.imgH
+}
+
 // connect opens the session of the device of fav, or keeps the running one (already true), and
 // runs fn with the entry locked. A session that ended is opened again with code; agreed goes to
 // the opener.

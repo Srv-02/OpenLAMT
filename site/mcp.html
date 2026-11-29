@@ -134,7 +134,7 @@
 
 <h3 id="record">Record and document</h3>
 <p>An agent can document its work on a device, so you can check later what it did. When you ask, it records the screen as a video or saves screenshots as files. They go to the folder <code>OpenLAMT</code> in your home folder, or to the folder you set as <code>capture.folder</code> in the <a href="#config">config file</a>.</p>
-<p id="record-always"><b>Record every session.</b> For full accountability, the server can record every KVM session itself, whether the agent wants it or not. Turn it on with <code>"capture": {"record_always": true}</code> in the <a href="#config">config file</a>. It is off by default.</p>
+<p id="record-always"><b>Record every session.</b> For full accountability, the server can record every KVM session itself, whether the agent wants it or not, and write every serial console session to a text file. Turn it on with <code>"capture": {"record_always": true}</code> in the <a href="#config">config file</a>. It is off by default. The list below is about the video; the text file follows in <a href="#sol-transcript">Serial console transcript</a>.</p>
 <ul>
   <li>The agent cannot stop this recording, start a second one or choose where it goes.</li>
   <li>No recording, no KVM session. If the recording cannot start, for example because the folder is not writable, <code>kvm_connect</code> fails and says why.</li>
@@ -144,6 +144,30 @@
   <li>The recording ends with the session: with <code>kvm_disconnect</code>, after the idle timeout, when the agent changes the host, user name or TLS of the favorite or deletes it, or when the server stops. A new name for the favorite keeps it running. <code>kvm_disconnect</code> lists the files.</li>
   <li>At 2 GB the recording goes on in a new file. Starting it takes a moment, and input waits meanwhile, for at most 5 seconds. If the new file cannot start, the server closes the session as above. If the video missed a picture during the switch, the result says so.</li>
   <li>This recording does not keep the session open. The idle timeout closes a session nobody uses, and its video ends with it.</li>
+</ul>
+<p id="sol-transcript"><b>Serial console transcript.</b> With <code>capture.record_always</code>, every serial console session also gets a transcript: a text file of everything that happened on the console. As with the video, the agent cannot stop it. A short session looks like this:</p>
+<pre><code>2026-11-29T10:15:02.120Z &lt; login: 
+2026-11-29T10:15:03.480Z &gt; text: root
+2026-11-29T10:15:03.495Z &lt; root
+2026-11-29T10:15:03.910Z &gt; keys: Enter
+2026-11-29T10:15:04.200Z &lt; Password: 
+2026-11-29T10:15:05.000Z &gt; secret: *** (7 characters)
+2026-11-29T10:15:05.400Z &gt; keys: Enter
+2026-11-29T10:15:05.800Z &lt; Welcome
+2026-11-29T10:15:09.000Z # session ended: sol_disconnect</code></pre>
+<ul>
+  <li>Each session gets its own text file in the same folder as the videos, named like them: <code>openlamt-&lt;device&gt;-&lt;date&gt;-&lt;time&gt;.log</code>. OpenLAMT never overwrites a file. <code>sol_connect</code> tells the agent the file name.</li>
+  <li>The file holds every line the device printed, also lines the agent never read, and everything the agent typed or pressed. Each line starts with the time in UTC and a sign: <code>&lt;</code> is output of the device, <code>&gt;</code> is input of the agent, <code>#</code> is a note of the server, for example why the session ended. Typed text follows <code>text:</code>, with each Enter as ⏎. Pressed keys follow <code>keys:</code>. In the example, the device repeats the typed name <code>root</code> on its own line.</li>
+  <li>The file holds only readable text. Colours, cursor moves and other control codes are left out. A BIOS menu therefore appears as pieces of text in the order the device sent them, and characters that are not UTF-8, such as its box lines, show as �. A prompt the device does not end with a new line, such as <code>login: </code>, is written after two seconds, or earlier when the agent types.</li>
+  <li>Invisible characters that could hide or change the look of text show as their code, for example <code>\u200b</code>, and a backslash shows as <code>\\</code>. Every line has its own time and sign, so output of the device can never pass for input of the agent.</li>
+  <li>Text the agent marks as secret is written as <code>***</code> with its length, never the text itself: passwords do not go into files. The agent decides what it marks as secret, so a hidden text is not proof of a password. Its length and the device’s answer are in the file.</li>
+  <li>If the device shows a typed password on the console (echo), it is part of the output, and OpenLAMT cannot hide it there.</li>
+  <li>No transcript, no session and no input. If the file cannot be created, for example because the folder is not writable, <code>sol_connect</code> fails and opens nothing. The file exists before the session opens, so no input goes out without it.</li>
+  <li>If writing fails later, for example because the disk is full, the server closes the session. A call that types right then stops: text goes out in steps of 1000 bytes, and no further step is sent. The agent no longer gets output either. It has to call <code>sol_connect</code> again, which starts a new file.</li>
+  <li>The transcript ends with the session: with <code>sol_disconnect</code>, after the idle timeout, when the agent changes the host, user name or TLS of the favorite or deletes it, when the server stops, or when the device closes the console. A new name for the favorite keeps it running. The last line says why the session ended.</li>
+  <li>The file is always completed. Only after a write error does it end at that error.</li>
+  <li>There is no size limit. A console that prints a lot keeps writing. If the idle timeout of <code>sol</code> is <code>0</code>, the session stays open until the server stops and can fill the disk.</li>
+  <li>Only the screen (KVM) and the serial console are recorded. For the other tools, such as power actions, media or settings, the <a href="#config">action log</a> shows what the agent did.</li>
 </ul>
 <p><b>What to expect.</b></p>
 <ul>
@@ -184,6 +208,9 @@
   <li>If a recording ended by itself (2 GB, a write error), <code>kvm_record_stop</code> still returns its result and says why. This works also after the KVM session has closed.</li>
   <li>While a recording records, the idle timeout does not close the KVM session. This holds also while the recording opens KVM again by itself, after a power action or a network error.</li>
   <li>While a recording waits for the agent, the idle timeout closes the session as usual. It counts from the start of that wait or the agent’s last call.</li>
+  <li>Under <code>capture.record_always</code>, <code>sol_connect</code> names the text file of the session in <code>transcript</code> and says in <code>warnings</code> that the session is written to it.</li>
+  <li><code>sol_type_text</code> with <code>secret</code> writes the text as <code>***</code> and its length into the transcript.</li>
+  <li>If the transcript failed, <code>sol_read</code> still returns the output written until then. Every call that types or presses keys is refused with the reason and the path of the file, until <code>sol_connect</code> opens a new session with a new file.</li>
 </ul>
 
 <h3 id="serial-console">Serial console</h3>
@@ -193,6 +220,7 @@
   <li><code>sol_type_text</code> writes printable ASCII text, with line breaks as Enter. <code>sol_send_keys</code> presses keys such as <code>Ctrl+C</code>, <code>Up</code> or <code>F10</code> as xterm sequences. A BIOS setup over the serial console often expects other codes for function keys; KVM works there too.</li>
   <li>One serial console session per device: while the agent holds it, the app’s Console view cannot connect, and the other way round. It closes with <code>sol_disconnect</code>, after five minutes without a call, or when the server stops.</li>
   <li>If SOL is off, <code>sol_connect</code> turns it on under the same rules as <code>kvm_connect</code>.</li>
+  <li>With <code>capture.record_always</code>, the server writes every session to a text file, see <a href="#sol-transcript">Serial console transcript</a>.</li>
 </ul>
 
 <h3 id="media">Media</h3>
@@ -308,10 +336,10 @@ openlamt-mcp trust "Lab Server"</code></pre>
   <dt><code>allowed_devices</code></dt><dd>Favorite names the agent may use, add or rename to. Empty means all.</dd>
   <dt><code>tool_groups</code></dt><dd>Switches the groups of the <a href="#tools">tool table</a> on and off.</dd>
   <dt><code>require_client_confirmation</code></dt><dd>Asks you in the MCP client before each power action, each key, mouse or typing call, each mount and <code>media_boot_next</code>, each settings or account change and each new favorite. Orange and red changes ask always. The question shows every key, the text to type and the full path to mount after links are resolved. Each line break (an Enter press) shows as ⏎, and invisible or direction-changing characters as their code point. If the agent marks a single line as <code>secret</code>, the question says that the agent chose to hide it. A client that cannot ask gets a refusal.</dd>
-  <dt><code>action_log</code></dt><dd>Writes one line per tool call to <code>openlamt-mcp-actions.log</code> next to the config file, or to <code>path</code>. It holds keys and mouse actions, mounted paths and the settings changed, but never text typed over KVM or the serial console, a consent code or a password.</dd>
+  <dt><code>action_log</code></dt><dd>Writes one line per tool call to <code>openlamt-mcp-actions.log</code> next to the config file, or to <code>path</code>. It holds keys and mouse actions, mounted paths and the settings changed, but never text typed over KVM or the serial console, a consent code or a password. The transcript of <code>capture.record_always</code> does hold what was typed over the serial console, with text marked secret as <code>***</code>.</dd>
   <dt><code>kvm</code></dt><dd>The idle timeout of a KVM session (<code>0</code> keeps it open until the server stops) and the default size, format (<code>jpeg</code> or <code>png</code>) and quality of screenshots. The agent may ask for another size or format per call.</dd>
-  <dt><code>capture.folder</code></dt><dd>Where recordings and saved screenshots go when the agent names no folder. Give an absolute path. Empty means the folder <code>OpenLAMT</code> in your home folder. OpenLAMT creates the folder if it is missing. See <a href="#record">Record and document</a>.</dd>
-  <dt><code>capture.record_always</code></dt><dd>Records every KVM session as a video, so you can check later what the agent did. The agent cannot stop it. Without a working recording there is no KVM session and no input. Off by default. See <a href="#record-always">Record every session</a>.</dd>
+  <dt><code>capture.folder</code></dt><dd>Where recordings, serial console transcripts and saved screenshots go when the agent names no folder. Give an absolute path. Empty means the folder <code>OpenLAMT</code> in your home folder. OpenLAMT creates the folder if it is missing. See <a href="#record">Record and document</a>.</dd>
+  <dt><code>capture.record_always</code></dt><dd>Records every KVM session as a video and writes every serial console session to a text file (transcript), so you can check later what the agent did. The agent cannot stop either of them. Without a working recording or transcript there is no session and no input. Off by default. See <a href="#record-always">Record every session</a> and <a href="#sol-transcript">Serial console transcript</a>.</dd>
   <dt><code>sol</code></dt><dd>The idle timeout of a serial console session.</dd>
   <dt><code>media.allowed_paths</code></dt><dd>Limits <code>media_mount</code> to the folders you list (absolute paths). Empty means anywhere except the protected folders.</dd>
   <dt><code>passwords.command</code></dt><dd>The program and arguments that print a device password, see <a href="#password-sources">Where passwords come from</a>. Empty means none.</dd>

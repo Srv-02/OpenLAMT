@@ -74,6 +74,22 @@ func (s *server) lookup(name string) (favorites.Favorite, error) {
 	return favorites.Favorite{}, refuse("%d favorites are named %s. Give them distinct names in the OpenLAMT app.", len(found), quoteShort(name))
 }
 
+// favoritesByKey returns the allowed favorites that reach the device with key (see favKey) in
+// the saved favorites as they are now: one, or more in a hand-edited file.
+func (s *server) favoritesByKey(key string) ([]favorites.Favorite, error) {
+	list, err := s.favs.List()
+	if err != nil {
+		return nil, fmt.Errorf("read the OpenLAMT favorites: %w", err)
+	}
+	var found []favorites.Favorite
+	for _, f := range list {
+		if favKey(f) == key && s.cfg.DeviceAllowed(f.DisplayName()) {
+			found = append(found, f)
+		}
+	}
+	return found, nil
+}
+
 // password finds the password of fav (see passwords.lookup); not found is a refusal.
 func (s *server) password(ctx context.Context, fav favorites.Favorite) (string, error) {
 	pw, _, err := s.pws.lookup(ctx, fav)

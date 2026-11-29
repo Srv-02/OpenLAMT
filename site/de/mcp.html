@@ -181,6 +181,9 @@
   <li>Eine Aufnahme schaltet KVM nie ein und fragt nie von sich aus nach der Benutzerzustimmung. Das Gerät zeigt also nie einen Code, nach dem niemand gefragt hat.</li>
   <li>Verlangt das Gerät wieder eine Zustimmung oder ist KVM aus, wartet die Aufnahme auf den Agenten. Sie läuft weiter, sobald der Agent <code>kvm_connect</code> mit dem Code vom Bildschirm des Geräts aufruft.</li>
   <li>Sie wartet auch, wenn das Passwort oder das vertraute Zertifikat fehlt oder das Gerät die Anmeldung ablehnt.</li>
+  <li>Änderst du den Favoriten während einer Aufnahme in der App, behält die offene KVM-Sitzung ihre Einstellungen. Die Aufnahme schaut erst auf den Favoriten, wenn die Sitzung geschlossen ist und sie KVM wieder öffnen würde. Mit den alten Einstellungen öffnet sie KVM nie.</li>
+  <li>Hast du TLS ein- oder ausgeschaltet, wartet die Aufnahme auf den Agenten. Sein nächster KVM-Aufruf öffnet KVM mit der neuen Einstellung, und die Aufnahme läuft weiter.</li>
+  <li>Hast du Host oder Benutzer geändert oder den Favoriten gelöscht, endet die Aufnahme, und die KVM-Sitzung wird geschlossen. Die Videodatei wird sauber abgeschlossen. Die KVM-Werkzeuge melden dem Agenten dann, dass keine KVM-Sitzung offen ist oder der Favorit nicht mehr existiert. <code>kvm_record_stop</code> findet keine Aufnahme. Der Agent ruft <code>kvm_connect</code> auf und öffnet das Gerät so, wie es jetzt gespeichert ist. Eine Aufnahme jeder Sitzung beginnt dann ein neues Video.</li>
   <li>OpenLAMT überschreibt nie eine Datei. Ist ein Name vergeben, hängt es <code>-2</code>, <code>-3</code> und so weiter an.</li>
   <li>Wie auch immer eine Aufnahme endet, die Datei wird immer sauber abgeschlossen.</li>
   <li>Videos sind AVI-Dateien, wie die App sie erzeugt. VLC und die Player von Windows und macOS spielen sie ab.</li>

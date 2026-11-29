@@ -44,6 +44,11 @@ const (
 const (
 	whyAMT   = "AMT ended the session"
 	whyPower = "power action"
+	// whyFavoriteTLS and whyFavoriteGone: the favorite changed in the app during the recording
+	// (see reopen).
+	whyFavoriteTLS = "the TLS setting of the favorite changed in the OpenLAMT app, so the recording did not open the session " +
+		"with the old setting and waited for a tool call to open it with the current one"
+	whyFavoriteGone = "the favorite of the device was removed or its host or user name changed in the OpenLAMT app"
 )
 
 // recording is a screen recording of one device: a capture.Recorder, fed with the frames of the
@@ -424,7 +429,10 @@ func (m *kvmManager) feed(rec *recording, e *kvmEntry, fav favorites.Favorite, h
 // the recording opens the session itself after its wait, without holding e.mu, and only passively: never while a power action of the device runs (the wait
 // starts again after it), never turning KVM on, never starting user consent. Network errors are
 // tried again with a growing wait; consent, KVM off, a refused login or a changed certificate
-// make it wait for a tool call.
+// make it wait for a tool call. It opens with the favorite as it is saved now (m.current): one
+// with another TLS setting than the session that dropped makes it wait for a tool call, too;
+// without a favorite that reaches the device of e it ends the recording and closes the session.
+// fav is used only without m.current.
 func (m *kvmManager) reopen(rec *recording, e *kvmEntry, fav favorites.Favorite, prev *kvmHandoff) *kvmHandoff {
 	delay, wait, passive := rec.reopenDelay, true, false
 	for {
@@ -444,9 +452,12 @@ func (m *kvmManager) reopen(rec *recording, e *kvmEntry, fav favorites.Favorite,
 		}
 		opened := e.awaitOpen()
 		power := m.powerDone(e.key)
-		var op *feedOpen
+		var (
+			op  *feedOpen
+			tls bool // of the session that dropped
+		)
 		if power == nil && !wait && !passive {
-			op = e.startFeedOpen(rec.ctx)
+			op, tls = e.startFeedOpen(rec.ctx), e.tls
 		}
 		e.mu.Unlock()
 
@@ -485,13 +496,46 @@ func (m *kvmManager) reopen(rec *recording, e *kvmEntry, fav favorites.Favorite,
 			continue
 		}
 
+		// The favorite as it is saved now, not as the recording started with it (#220). One
+		// whose TLS setting differs from the session that dropped is left to the next tool call,
+		// which opens the session with it, with its warnings and questions. When none reaches
+		// the device any more (removed, host or user changed), the recording and the session end.
+		cur := fav
+		if m.current != nil {
+			favs, err := m.current(e.key)
+			changed := slices.ContainsFunc(favs, func(f favorites.Favorite) bool { return f.UseTLS != tls })
+			if err != nil || len(favs) == 0 || changed {
+				e.mu.Lock()
+				e.endFeedOpen(op)
+				if err == nil && len(favs) == 0 {
+					if !e.removed && e.rec == rec && rec.ctx.Err() == nil {
+						m.remove(e)
+						e.shut(whyFavoriteGone) // finalizes the file; no input passes any more
+					}
+					e.mu.Unlock()
+					m.feedStep("closed")
+					return nil
+				}
+				e.mu.Unlock()
+				if err != nil { // the favorites could not be read: try again
+					m.feedStep("unreadable")
+					wait, delay = true, min(delay*2, rec.reopenMax)
+					continue
+				}
+				rec.because(whyFavoriteTLS)
+				rec.waitForCall()
+				passive = true
+				continue
+			}
+			cur = favs[0]
+		}
 		m.feedStep("open")
-		c, warnings, err := m.open(op.ctx, fav, kvmOpen{passive: true})
+		c, warnings, err := m.open(op.ctx, cur, kvmOpen{passive: true})
 		e.mu.Lock()
 		var installed *kvmHandoff
 		if err == nil {
 			if !e.removed && !e.alive() && !m.powerRunning(e.key) && rec.ctx.Err() == nil {
-				e.install(c, warnings, fav.UseTLS)
+				e.install(c, warnings, cur.UseTLS)
 				installed = e.handoff.Load()
 			} else {
 				_ = c.Close()

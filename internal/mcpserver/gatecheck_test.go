@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/importer"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"io"
@@ -308,28 +309,100 @@ func convTargets(info *types.Info, e ast.Expr, parents []ast.Node) []types.Type 
 	return nil
 }
 
+// rangePairs are the conversions of "for k, v = range x", an assignment (not :=): for the key
+// and the value, the type x yields there and the type of the variable it is assigned to. A range
+// over a slice, array, string, map, channel, integer or iterator function.
+func rangePairs(info *types.Info, rs *ast.RangeStmt) [][2]types.Type {
+	tv, ok := info.Types[rs.X]
+	if rs.Tok != token.ASSIGN || !ok || tv.Type == nil {
+		return nil
+	}
+	var k, v types.Type
+	u := tv.Type.Underlying()
+	if p, ok := u.(*types.Pointer); ok { // a pointer to an array
+		u = p.Elem().Underlying()
+	}
+	switch u := u.(type) {
+	case *types.Basic:
+		k = tv.Type
+		if u.Info()&types.IsString != 0 {
+			k, v = types.Typ[types.Int], types.Typ[types.Rune]
+		}
+	case *types.Slice:
+		k, v = types.Typ[types.Int], u.Elem()
+	case *types.Array:
+		k, v = types.Typ[types.Int], u.Elem()
+	case *types.Map:
+		k, v = u.Key(), u.Elem()
+	case *types.Chan:
+		k = u.Elem()
+	case *types.Signature: // func(yield func(K, V) bool)
+		if u.Params().Len() == 1 {
+			if y, ok := u.Params().At(0).Type().Underlying().(*types.Signature); ok {
+				if y.Params().Len() > 0 {
+					k = y.Params().At(0).Type()
+				}
+				if y.Params().Len() > 1 {
+					v = y.Params().At(1).Type()
+				}
+			}
+		}
+	}
+	var out [][2]types.Type
+	for _, p := range []struct {
+		src types.Type
+		lhs ast.Expr
+	}{{k, rs.Key}, {v, rs.Value}} {
+		if p.src == nil || p.lhs == nil {
+			continue
+		}
+		if lt, ok := info.Types[p.lhs]; ok && lt.Type != nil {
+			out = append(out, [2]types.Type{p.src, lt.Type})
+		}
+	}
+	return out
+}
+
 // gateList is what one go command call reports: the export data of the packages the package under
-// test needs, and the files of that package for the current build context.
+// test needs, and the files of that package for one build context.
 type gateList struct {
 	exports map[string]string
 	files   []string
 }
 
+// gateBuildEnvs are the build contexts the source checks of the gates check the package in, as
+// environment settings for the go command ("": as the tests run). Build constraints pick other
+// files in each.
+var gateBuildEnvs = []string{"", "CGO_ENABLED=0"}
+
+const mcpserverPath = "github.com/Srv-02/openlamt/internal/mcpserver"
+
 var (
 	gateListMu   sync.Mutex
-	gateListDone *gateList
+	gateListDone = map[string]*gateList{}
 )
 
-// gateGoList asks the go command for export data (the type check of the real package then reads
-// compiled packages, not their source) and for the package's GoFiles, which honour build
-// constraints. internal/redir is listed explicitly: snippet R1 of the SOL check imports it, even if
-// the package ever stops depending on it. The call ends with the test deadline, so a hang fails with a message.
-func gateGoList(t *testing.T) (*gateList, error) {
+// gateGoList asks the go command, with the setting env (see gateBuildEnvs), for export data (the
+// type check of the real package then reads compiled packages, not their source) and for the
+// package's GoFiles, which honour build constraints. internal/redir is listed explicitly: snippet
+// R1 of the SOL check imports it, even if the package ever stops depending on it.
+func gateGoList(t *testing.T, env string) (*gateList, error) {
 	gateListMu.Lock()
 	defer gateListMu.Unlock()
-	if gateListDone != nil {
-		return gateListDone, nil
+	if l := gateListDone[env]; l != nil {
+		return l, nil
 	}
+	l, err := goListExport(t, ".", env, mcpserverPath, ".", redirImportPath)
+	if err == nil {
+		gateListDone[env] = l
+	}
+	return l, err
+}
+
+// goListExport runs "go list -export -deps" on patterns in dir with the setting env and returns
+// the export data of all listed packages and the GoFiles of pkgPath. The call ends with the test
+// deadline, so a hang fails with a message.
+func goListExport(t *testing.T, dir, env, pkgPath string, patterns ...string) (*gateList, error) {
 	gocmd := "go"
 	if root := os.Getenv("GOROOT"); root != "" {
 		gocmd = filepath.Join(root, "bin", "go")
@@ -340,18 +413,23 @@ func gateGoList(t *testing.T) (*gateList, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, gocmd, "list", "-export", "-deps",
-		"-f", "{{.ImportPath}}={{.Export}}{{if not .DepOnly}}\t{{join .GoFiles \",\"}}{{end}}", ".", redirImportPath)
+	args := append([]string{"list", "-export", "-deps",
+		"-f", "{{.ImportPath}}={{.Export}}{{if not .DepOnly}}\t{{join .GoFiles \",\"}}{{end}}"}, patterns...)
+	cmd := exec.CommandContext(ctx, gocmd, args...)
+	cmd.Dir = dir
+	if env != "" {
+		cmd.Env = append(os.Environ(), env)
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("go list -export did not finish within %v: %w", limit, ctx.Err())
+			return nil, fmt.Errorf("go list -export (%s) did not finish within %v: %w", env, limit, ctx.Err())
 		}
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			return nil, fmt.Errorf("go list -export: %w: %s", err, ee.Stderr)
+			return nil, fmt.Errorf("go list -export (%s): %w: %s", env, err, ee.Stderr)
 		}
-		return nil, fmt.Errorf("go list -export: %w", err)
+		return nil, fmt.Errorf("go list -export (%s): %w", env, err)
 	}
 	l := &gateList{exports: map[string]string{}}
 	for line := range strings.Lines(string(out)) {
@@ -361,12 +439,36 @@ func gateGoList(t *testing.T) (*gateList, error) {
 			l.exports[k] = v
 		}
 		// only the first listed package without DepOnly is the package under test
-		if hasFiles && l.files == nil && strings.HasPrefix(line, "github.com/Srv-02/openlamt/internal/mcpserver=") {
+		if hasFiles && l.files == nil && strings.HasPrefix(line, pkgPath+"=") {
 			l.files = strings.Split(files, ",")
 		}
 	}
-	gateListDone = l
 	return l, nil
+}
+
+// TestGateChecksSeeEveryBuild: the source checks of the gates see a file that only a build
+// without cgo compiles; the release builds openlamt-mcp with CGO_ENABLED=0.
+func TestGateChecksSeeEveryBuild(t *testing.T) {
+	dir := t.TempDir()
+	for name, src := range map[string]string{"go.mod": "module example.com/m\n\ngo 1.21\n", "m.go": "package m\n",
+		"m_cgo.go": "//go:build cgo\n\npackage m\n", "m_nocgo.go": "//go:build !cgo\n\npackage m\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := map[string]bool{}
+	for _, env := range gateBuildEnvs {
+		l, err := goListExport(t, dir, env, "example.com/m", ".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range l.files {
+			seen[f] = true
+		}
+	}
+	if !seen["m.go"] || !seen["m_nocgo.go"] {
+		t.Fatalf("the checks see %v under %q: not the files of a build without cgo", seen, gateBuildEnvs)
+	}
 }
 
 // gateImporter imports compiled packages; a package in fake takes the place of the one with its
@@ -383,9 +485,10 @@ func (i gateImporter) Import(path string) (*types.Package, error) {
 	return i.gc.Import(path)
 }
 
-func newGateImporter(t *testing.T, fset *token.FileSet) gateImporter {
+// newGateImporter imports from the export data of the build context env (see gateBuildEnvs).
+func newGateImporter(t *testing.T, fset *token.FileSet, env string) gateImporter {
 	t.Helper()
-	list, err := gateGoList(t)
+	list, err := gateGoList(t, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,13 +502,56 @@ func newGateImporter(t *testing.T, fset *token.FileSet) gateImporter {
 	})}
 }
 
+// parseGatePackage parses the files of the package (not its tests) for the build context env.
+func parseGatePackage(t *testing.T, fset *token.FileSet, env string) []*ast.File {
+	t.Helper()
+	list, err := gateGoList(t, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.files) == 0 {
+		t.Fatal("go list reports no files for the package")
+	}
+	var files []*ast.File
+	for _, name := range list.files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, f)
+	}
+	return files
+}
+
+// forEachBuild type-checks the package in each build context of gateBuildEnvs and runs check
+// on it, in a subtest per context.
+func forEachBuild(t *testing.T, check func(t *testing.T, fset *token.FileSet, files []*ast.File, pkg *types.Package, info *types.Info)) {
+	for _, env := range gateBuildEnvs {
+		name := env
+		if name == "" {
+			name = "default"
+		}
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			fset := token.NewFileSet()
+			files := parseGatePackage(t, fset, env)
+			pkg, info := checkGatePackage(t, fset, files, newGateImporter(t, fset, env))
+			check(t, fset, files, pkg, info)
+			t.Logf("checked %d files in %v", len(files), time.Since(start))
+		})
+	}
+}
+
 // checkGatePackage type-checks files as package mcpserver.
 func checkGatePackage(t *testing.T, fset *token.FileSet, files []*ast.File, imp types.Importer) (*types.Package, *types.Info) {
 	t.Helper()
 	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{},
 		Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{},
 		Instances: map[*ast.Ident]types.Instance{}}
-	pkg, err := (&types.Config{Importer: imp}).Check("github.com/Srv-02/openlamt/internal/mcpserver", fset, files, info)
+	pkg, err := (&types.Config{Importer: imp}).Check(mcpserverPath, fset, files, info)
 	if err != nil {
 		t.Fatalf("type check: %v", err)
 	}

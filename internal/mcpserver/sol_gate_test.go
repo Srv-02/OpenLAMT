@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
 // The source check of the serial console gate (sol_gate.go): only solConn.send writes to the
@@ -101,7 +100,7 @@ func gateMethod(fd *ast.FuncDecl) string {
 //     in openSOL, the call of .OpenSOL as the only value of "c, err :=" (and its function), and
 //     that c used only as the first argument of newSOLConn or to Close;
 //  2. a conversion of such a value to an interface type (an assignment, an argument, a return,
-//     an element or an explicit conversion);
+//     an element, a map key, a range assignment or an explicit conversion);
 //  3. a method of sol.Client called or taken as a value anywhere but under rule 1 (by its
 //     selection: an embedded client, a parenthesized or renamed call alike);
 //  4. the Write of rule 1 other than exactly once, in send directly or in the function literal
@@ -300,6 +299,13 @@ func solGateViolations(fset *token.FileSet, files []*ast.File, pkg *types.Packag
 	for _, f := range files {
 		gateFile := f == gate
 		inspectWithParents(f, func(n ast.Node, parents []ast.Node) {
+			if rs, ok := n.(*ast.RangeStmt); ok { // rule 2: for _, w = range clients
+				for _, p := range rangePairs(info, rs) {
+					if isSOLClient(p[0]) && types.IsInterface(p[1]) {
+						add(rs.Pos(), "2", "a range assigns a raw client to the interface %s", p[1])
+					}
+				}
+			}
 			e, ok := n.(ast.Expr)
 			if !ok {
 				return
@@ -436,32 +442,11 @@ func solGateViolations(fset *token.FileSet, files []*ast.File, pkg *types.Packag
 // TestSOLInputOnlyThroughTheGate: in the package code, a raw *sol.Client exists only in
 // sol_gate.go, and only solConn.send writes to it.
 func TestSOLInputOnlyThroughTheGate(t *testing.T) {
-	start := time.Now()
-	list, err := gateGoList(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := list.files
-	if len(names) == 0 {
-		t.Fatal("go list reports no files for the package")
-	}
-	fset := token.NewFileSet()
-	var files []*ast.File
-	for _, name := range names {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
+	forEachBuild(t, func(t *testing.T, fset *token.FileSet, files []*ast.File, pkg *types.Package, info *types.Info) {
+		for _, v := range solGateViolations(fset, files, pkg, info) {
+			t.Error(v)
 		}
-		f, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files = append(files, f)
-	}
-	pkg, info := checkGatePackage(t, fset, files, newGateImporter(t, fset))
-	for _, v := range solGateViolations(fset, files, pkg, info) {
-		t.Error(v)
-	}
-	t.Logf("checked %d files in %v", len(files), time.Since(start))
+	})
 }
 
 // Package sol and the rest of mcpserver as the snippets of TestSOLGateCheckCatchesBypasses see
@@ -495,7 +480,7 @@ func (t *solTranscript) input(p []byte, write func([]byte) (int, error)) (int, e
 func solGateCheck(t *testing.T, srcs map[string]string) []string {
 	t.Helper()
 	fset := token.NewFileSet()
-	imp := newGateImporter(t, fset)
+	imp := newGateImporter(t, fset, "")
 	sf, err := parser.ParseFile(fset, "sol/sol.go", fakeSOLSrc, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -600,6 +585,7 @@ func f(ctx context.Context) {
 	rc, err := redir.Dial(ctx, redir.Config{Addr: "192.0.2.10:16994"}, redir.SOL, start)
 	if err == nil { _, _ = rc.Write([]byte{0x28, 0, 0, 0, 'x', '\r'}) }
 }`,
+		"range into an interface":  solImport + `import "io"` + "\n" + `func f(cs []*sol.Client) io.Writer { var w io.Writer; for _, w = range cs {}; return w }`,
 		"opened into an interface": `import ("context"; "io")` + "\n" + `func f(ctx context.Context, s session) io.Writer { w, _ := s.OpenSOL(ctx, ""); return w }`,
 	}
 	// Must stay clean next to either gate: the sentinel errors and the gate's methods are allowed.

@@ -84,7 +84,7 @@ type kvmEntry struct {
 	// client is the session; nil after a power action closed it, opened again on use. Input
 	// and screen reads go through input (the gate), never to client directly.
 	client   *kvm.Client
-	strict   bool // capture.record_always: input passes only the gate of the mandatory recording
+	strict   bool // capture.record_always: input passes only the gate of the mandatory recording; set by newKVMEntry only
 	onSent   func(k *kvmInput)
 	warnings []string // of the last open, e.g. no TLS
 	tls      bool     // the open session uses TLS (the favorite may have changed since)
@@ -467,7 +467,7 @@ func (m *kvmManager) connect(ctx context.Context, fav favorites.Favorite, code c
 		if e == nil {
 			// Locked before it is in entries, so no tool call runs on the new session before fn
 			// (under capture.record_always: before its recording started).
-			e, created = &kvmEntry{key: key, strict: m.recordAlways, onSent: m.onSent}, true
+			e, created = newKVMEntry(key, m.recordAlways, m.onSent), true
 			e.mu.Lock()
 			m.entries[key] = e
 		}

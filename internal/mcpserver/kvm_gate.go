@@ -176,6 +176,13 @@ type kvmInput struct {
 	onSent  func(k *kvmInput)
 }
 
+// newKVMEntry makes the entry of the device with key. strict (capture.record_always): its input
+// passes only the gate of its mandatory recording. Entries are made only here, and strict is
+// never changed, so no code outside this file opens a session without the gate.
+func newKVMEntry(key string, strict bool, onSent func(k *kvmInput)) *kvmEntry {
+	return &kvmEntry{key: key, strict: strict, onSent: onSent}
+}
+
 // input returns the client of e for input and screen reads of a tool call; the caller holds
 // e.mu.
 func (e *kvmEntry) input(ctx context.Context, fav favorites.Favorite) *kvmInput {

@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
 // The source check of the KVM gate (kvm_gate.go): input and screen reads of a KVM client go only
@@ -23,13 +22,17 @@ import (
 // or the name of a variable: a method value, a method expression, a function literal in a
 // package-level variable, a renamed import, an embedded client, an interface or a generic
 // function that hides the client are caught alike (TestKVMGateCheckCatchesBypasses proves each
-// pattern next to the real package). It does not look into other packages or package kvm; it
-// keeps the client away from them instead (rules 2, 5 and 6). The trusted base is kvm_gate.go.
+// pattern next to the real package). It does not look into other packages or package kvm.
+// Rules 2, 4 and 5 keep a client of this package from reaching code there: through the
+// parameters and receivers of their functions and methods, their variables and fields, an
+// interface, or a generic. What other packages do with a client they open themselves (kvm.Dial,
+// the session's OpenKVM) is outside the check. The trusted base is kvm_gate.go.
 
 const (
-	kvmGateFile     = "kvm_gate.go"
-	kvmImportPath   = "github.com/Srv-02/openlamt/internal/kvm"
-	kvmGateTypeName = "kvmInput"
+	kvmGateFile      = "kvm_gate.go"
+	kvmImportPath    = "github.com/Srv-02/openlamt/internal/kvm"
+	kvmGateTypeName  = "kvmInput"
+	kvmEntryTypeName = "kvmEntry"
 )
 
 // kvmOpenMethods are the methods of kvm.Client that code outside kvm_gate.go may call or take:
@@ -120,6 +123,25 @@ func reachesKVMClient(t types.Type, pkg *types.Package, seen map[types.Type]bool
 	return false
 }
 
+// directCall reports whether s is the function of a call, outside function literals or in ones
+// that are called or passed to a call right where they are written (not stored, returned or
+// sent), at any depth.
+func directCall(s *ast.SelectorExpr, parents []ast.Node) bool {
+	if call, ok := parent(parents, 1).(*ast.CallExpr); !ok || call.Fun != s {
+		return false
+	}
+	for i := len(parents) - 1; i > 0; i-- {
+		lit, ok := parents[i].(*ast.FuncLit)
+		if !ok {
+			continue
+		}
+		if c, ok := parents[i-1].(*ast.CallExpr); !ok || (c.Fun != lit && !slices.Contains(c.Args, ast.Expr(lit))) {
+			return false
+		}
+	}
+	return true
+}
+
 // funcKey names the function fd declares as "recv.name" (the receiver's base type) or "name".
 func funcKey(fd *ast.FuncDecl) string {
 	if fd == nil {
@@ -152,19 +174,26 @@ func funcKey(fd *ast.FuncDecl) string {
 //
 //  1. a method of kvm.Client called or taken (a method value or expression; by its selection,
 //     so also through an embedded client), but for those in kvmOpenMethods anywhere and
-//     SnapshotInto in kvmFeedFuncs (and the function literals inside them);
-//  2. a function or method of another package that a client can reach through its parameters
-//     (by its instantiated signature; see reachesKVMClient), referenced at all: code there is
-//     not checked;
-//  3. the gate: the type kvmInput other than under a * (a literal, new, a value, a conversion),
-//     a composite literal of kvmInput (also an elided &kvmInput{…}), a value of type kvmInput,
-//     a conversion to kvmInput or a pointer to it, a field of kvmInput, a method declared on it;
+//     SnapshotInto in kvmFeedFuncs, there only as the function of a call, outside function
+//     literals or in ones called or passed to a call where they are written (see directCall);
+//  2. a function, method, variable or field of another package that a client can reach (see
+//     reachesKVMClient), referenced at all: through the parameters of a function (by its
+//     instantiated signature) or of a variable or field of a function type, the receiver of a
+//     method, or the type of a variable or field (a package variable, a channel, a field of a
+//     struct of that package); code there is not checked;
+//  3. the gate and what decides about it: the types kvmInput and kvmEntry other than under a *
+//     (a literal, new, a value, a conversion), a composite literal of either (also an elided
+//     &T{…}), a value of either type, a conversion to either or a pointer to it, a field of
+//     kvmInput, the field strict of kvmEntry (only newKVMEntry in kvm_gate.go makes entries),
+//     a method declared on kvmInput;
 //
 // in every file:
 //
-//  4. a value that is a client or has its methods (a struct embedding one), converted to an
-//     interface type, also to any or to one with only harmless methods: a type assertion gets
-//     the client back (an assignment, an argument, a return, an element, a map key or an
+//  4. a value that is a client, has its methods (a struct embedding one) or holds one anywhere
+//     in its type (a pointer, slice, struct field or named type with one; not through a
+//     kvmInput, the gate), converted to an interface type, also to any or to one with only
+//     harmless methods: a type assertion or reflection in another package gets the client back
+//     (an assignment, an argument, a return, an element, a map key, a range assignment or an
 //     explicit conversion);
 //  5. a generic instance (of a function, method or type, also with inferred type arguments)
 //     whose type arguments hold a client or a kvmInput: inside a generic body the client has
@@ -231,6 +260,36 @@ func kvmGateViolationsWith(fset *token.FileSet, files []*ast.File, pkg *types.Pa
 		add(tn.Pos(), "3", "%s has no field of type *kvm.Client", kvmGateTypeName)
 	}
 	isGate := func(t types.Type) bool { return t != nil && types.Identical(types.Unalias(t), tn.Type()) }
+	// The entry decides with its field strict whether its input passes the gate at all: only
+	// newKVMEntry in the gate file makes one.
+	guarded, guardedFields := map[*types.TypeName]bool{tn: true}, maps.Clone(gateFields)
+	if entry, _ := pkg.Scope().Lookup(kvmEntryTypeName).(*types.TypeName); entry != nil {
+		guarded[entry] = true
+		if est, ok := entry.Type().Underlying().(*types.Struct); ok {
+			for f := range est.Fields() {
+				if f.Name() == "strict" {
+					guardedFields[f] = true
+				}
+			}
+		}
+	}
+	guardedType := func(t types.Type) *types.TypeName {
+		if t == nil {
+			return nil
+		}
+		if p, ok := types.Unalias(t).Underlying().(*types.Pointer); ok {
+			t = p.Elem()
+		}
+		if n, ok := types.Unalias(t).(*types.Named); ok && guarded[n.Obj()] {
+			return n.Obj()
+		}
+		return nil
+	}
+	// wraps: a value of type t, converted to an interface, gives code that looks into it (a
+	// type assertion, reflection in another package) a client; kvmInput, the gate, stops it.
+	wraps := func(t types.Type) bool {
+		return exposesKVMClient(t) || holdsType(t, isKVMClient, map[types.Type]bool{tn.Type(): true})
+	}
 	isGateOrPtr := func(t types.Type) bool {
 		if t == nil {
 			return false
@@ -299,6 +358,13 @@ func kvmGateViolationsWith(fset *token.FileSet, files []*ast.File, pkg *types.Pa
 			}
 		}
 		inspectWithParents(f, func(n ast.Node, parents []ast.Node) {
+			if rs, ok := n.(*ast.RangeStmt); ok { // rule 4: for _, w = range clients
+				for _, p := range rangePairs(info, rs) {
+					if wraps(p[0]) && types.IsInterface(p[1]) {
+						add(rs.Pos(), "4", "a range assigns a value with a KVM client (%s) to the interface %s", p[0], p[1])
+					}
+				}
+			}
 			e, ok := n.(ast.Expr)
 			if !ok {
 				return
@@ -336,39 +402,65 @@ func kvmGateViolationsWith(fset *token.FileSet, files []*ast.File, pkg *types.Pa
 				// Rule 1.
 				if s, ok := e.(*ast.SelectorExpr); ok && sel != nil && isKVMClientMethod(sel.Obj()) {
 					name := s.Sel.Name
-					if !open[name] && (name != "SnapshotInto" || !feed[funcKey(enclosingDecl(parents))]) {
+					if !open[name] && (name != "SnapshotInto" || !feed[funcKey(enclosingDecl(parents))] || !directCall(s, parents)) {
 						add(s.Sel.Pos(), "1", "the method %s of the KVM client outside %s", name, kvmGateFile)
 					}
 				}
 				// Rule 2.
-				fn, isFunc := obj.(*types.Func)
+				reaches := func(t types.Type) bool { return reachesKVMClient(t, pkg, map[types.Type]bool{}) }
+				target := obj
 				if sel != nil {
-					fn, isFunc = sel.Obj().(*types.Func)
+					target = sel.Obj()
 				}
-				if isFunc && fn.Pkg() != nil && fn.Pkg() != pkg && !isKVMClientMethod(fn) {
-					sig, _ := types.Unalias(t).(*types.Signature)
-					if sig == nil {
-						sig = fn.Signature()
+				if target != nil && target.Pkg() != nil && target.Pkg() != pkg && !isKVMClientMethod(target) {
+					var why string
+					switch o := target.(type) {
+					case *types.Func:
+						sig, _ := types.Unalias(t).(*types.Signature)
+						if sig == nil {
+							sig = o.Signature()
+						}
+						switch {
+						case reaches(sig.Params()):
+							why = "takes a KVM client"
+						case sel != nil && sel.Kind() == types.MethodVal && reaches(sel.Recv()):
+							why = "has a receiver that holds a KVM client"
+						}
+					case *types.Var: // a variable or a field, also of a function type
+						vt := o.Type()
+						if t != nil {
+							vt = t
+						}
+						if sig, ok := vt.Underlying().(*types.Signature); ok && reaches(sig.Params()) {
+							why = "takes a KVM client"
+						} else if reaches(vt) {
+							why = "holds a KVM client"
+						}
 					}
-					if reachesKVMClient(sig.Params(), pkg, map[types.Type]bool{}) {
-						add(e.Pos(), "2", "%s of package %s takes a KVM client", fn.Name(), fn.Pkg().Path())
+					if why != "" {
+						add(e.Pos(), "2", "%s of package %s %s", target.Name(), target.Pkg().Path(), why)
 					}
 				}
 				// Rule 3.
-				if obj == tn {
+				id, isID := e.(*ast.Ident)
+				defined := isID && info.Defs[id] != nil // the declaration of the entry and its fields
+				if tn, ok := obj.(*types.TypeName); ok && guarded[tn] && !defined {
 					if _, ok := parent(parents, 1).(*ast.StarExpr); !ok {
-						add(e.Pos(), "3", "%s other than as *%s outside %s", kvmGateTypeName, kvmGateTypeName, kvmGateFile)
+						add(e.Pos(), "3", "%s other than as *%s outside %s", tn.Name(), tn.Name(), kvmGateFile)
 					}
 				}
-				if gateFields[obj] || (sel != nil && gateFields[sel.Obj()]) {
-					add(e.Pos(), "3", "a field of %s outside %s", kvmGateTypeName, kvmGateFile)
+				if f := obj; (guardedFields[f] && !defined) || (sel != nil && guardedFields[sel.Obj()]) {
+					if sel != nil {
+						f = sel.Obj()
+					}
+					add(e.Pos(), "3", "the field %s of the gate outside %s", f.Name(), kvmGateFile)
 				}
-				if lit, ok := e.(*ast.CompositeLit); ok && isGateOrPtr(info.Types[lit].Type) {
-					add(e.Pos(), "3", "a %s literal outside %s", kvmGateTypeName, kvmGateFile)
-				} else if isGate(t) {
-					add(e.Pos(), "3", "a value of type %s outside %s", kvmGateTypeName, kvmGateFile)
+				if lit, ok := e.(*ast.CompositeLit); ok && guardedType(info.Types[lit].Type) != nil {
+					add(e.Pos(), "3", "a %s literal outside %s", guardedType(info.Types[lit].Type).Name(), kvmGateFile)
+				} else if g := guardedType(t); g != nil && types.Identical(types.Unalias(t), g.Type()) {
+					add(e.Pos(), "3", "a value of type %s outside %s", g.Name(), kvmGateFile)
 				}
-				if call, ok := e.(*ast.CallExpr); ok && info.Types[call.Fun].IsType() && isGateOrPtr(info.Types[call.Fun].Type) {
+				if call, ok := e.(*ast.CallExpr); ok && info.Types[call.Fun].IsType() && guardedType(info.Types[call.Fun].Type) != nil {
 					add(e.Pos(), "3", "a conversion to %s outside %s", info.Types[call.Fun].Type, kvmGateFile)
 				}
 			}
@@ -386,7 +478,7 @@ func kvmGateViolationsWith(fset *token.FileSet, files []*ast.File, pkg *types.Pa
 			}
 			targets := convTargets(info, e, parents)
 			for i, src := range srcs {
-				if i < len(targets) && targets[i] != nil && exposesKVMClient(src) && types.IsInterface(targets[i]) {
+				if i < len(targets) && targets[i] != nil && wraps(src) && types.IsInterface(targets[i]) {
 					add(e.Pos(), "4", "a value with the methods of the KVM client (%s) is converted to the interface %s", src, targets[i])
 				}
 			}
@@ -395,41 +487,14 @@ func kvmGateViolationsWith(fset *token.FileSet, files []*ast.File, pkg *types.Pa
 	return out
 }
 
-// parseKVMPackage parses the files of the package (not its tests) for the current build context.
-func parseKVMPackage(t *testing.T, fset *token.FileSet) []*ast.File {
-	t.Helper()
-	list, err := gateGoList(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(list.files) == 0 {
-		t.Fatal("go list reports no files for the package")
-	}
-	var files []*ast.File
-	for _, name := range list.files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files = append(files, f)
-	}
-	return files
-}
-
 // TestKVMInputOnlyThroughTheGate: in the package code, input and screen reads of a KVM client go
 // only through kvmInput (kvm_gate.go); the recording takes its own frames with SnapshotInto.
 func TestKVMInputOnlyThroughTheGate(t *testing.T) {
-	start := time.Now()
-	fset := token.NewFileSet()
-	files := parseKVMPackage(t, fset)
-	pkg, info := checkGatePackage(t, fset, files, newGateImporter(t, fset))
-	for _, v := range kvmGateViolations(fset, files, pkg, info) {
-		t.Error(v)
-	}
-	t.Logf("checked %d files in %v", len(files), time.Since(start))
+	forEachBuild(t, func(t *testing.T, fset *token.FileSet, files []*ast.File, pkg *types.Package, info *types.Info) {
+		for _, v := range kvmGateViolations(fset, files, pkg, info) {
+			t.Error(v)
+		}
+	})
 }
 
 // kvmHelperSrc is a package of another module that takes a KVM client: the check does not look
@@ -438,7 +503,13 @@ const kvmHelperSrc = `package kvmhelper
 import "github.com/Srv-02/openlamt/internal/kvm"
 func Wake(c *kvm.Client) error { return c.WakeScreen() }
 type Waker struct{}
-func (Waker) Wake(c *kvm.Client) error { return c.WakeScreen() }`
+func (Waker) Wake(c *kvm.Client) error { return c.WakeScreen() }
+type Holder struct{ C *kvm.Client }
+func (h Holder) Wake() error { return h.C.WakeScreen() }
+var Current *kvm.Client
+var Ch = make(chan *kvm.Client, 1)
+var Hook = func(c *kvm.Client) error { return c.WakeScreen() }
+type Hooks struct{ Wake func(*kvm.Client) error }`
 
 // kvmGateChecker type-checks the real files of the package with changes and runs the check.
 type kvmGateChecker struct {
@@ -451,8 +522,8 @@ type kvmGateChecker struct {
 func newKVMGateChecker(t *testing.T) *kvmGateChecker {
 	t.Helper()
 	c := &kvmGateChecker{fset: token.NewFileSet()}
-	c.real = parseKVMPackage(t, c.fset)
-	c.imp = newGateImporter(t, c.fset)
+	c.real = parseGatePackage(t, c.fset, "")
+	c.imp = newGateImporter(t, c.fset, "")
 	hf, err := parser.ParseFile(c.fset, "kvmhelper/helper.go", kvmHelperSrc, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -466,6 +537,20 @@ func newKVMGateChecker(t *testing.T) *kvmGateChecker {
 	}
 	c.gate = strings.ReplaceAll(string(b), "\r\n", "\n") // a checkout with CRLF line ends
 	return c
+}
+
+// source returns the source of a real file of the package, with "\n" line ends (a checkout may
+// have CRLF).
+func (c *kvmGateChecker) source(t *testing.T, name string) string {
+	t.Helper()
+	if name == kvmGateFile {
+		return c.gate
+	}
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(string(b), "\r\n", "\n")
 }
 
 // check runs the check on srcs (file name → source); with real, next to the real files, of which
@@ -550,6 +635,7 @@ func allowed2(ctx context.Context, e *kvmEntry) error {
 
 	const kvmImp = `import "github.com/Srv-02/openlamt/internal/kvm"` + "\n"
 	const typingImp = `import ("context"; "github.com/Srv-02/openlamt/internal/typing")` + "\n"
+	const helperImp = `import "example.com/kvmhelper"` + "\n"
 	type bypass struct{ rule, src string } // src: the file body after "package mcpserver"
 	bypasses := map[string]bypass{
 		"direct call":                    {"1", `func f(e *kvmEntry) { _ = e.client.WakeScreen() }`},
@@ -574,6 +660,12 @@ func allowed2(ctx context.Context, e *kvmEntry) error {
 		"another package's method value":          {"2", `import "example.com/kvmhelper"` + "\n" + `func f(e *kvmEntry) error { w := kvmhelper.Waker{}.Wake; return w(e.client) }`},
 		"another package's function as a value":   {"2", `import "example.com/kvmhelper"` + "\n" + `var wake = kvmhelper.Wake`},
 		"another package gets a slice of clients": {"2", kvmImp + `import "slices"` + "\n" + `func f(e *kvmEntry) { slices.Reverse([]*kvm.Client{e.client}) }`},
+		"another package's method on a holder":    {"2", helperImp + `func f(e *kvmEntry) error { return kvmhelper.Holder{C: e.client}.Wake() }`},
+		"another package's holder, method only":   {"2", helperImp + `func f(h kvmhelper.Holder) error { return h.Wake() }`},
+		"another package's variable":              {"2", helperImp + `func f(e *kvmEntry) { kvmhelper.Current = e.client }`},
+		"another package's channel":               {"2", helperImp + `func f(e *kvmEntry) { kvmhelper.Ch <- e.client }`},
+		"another package's function variable":     {"2", helperImp + `func f(e *kvmEntry) error { return kvmhelper.Hook(e.client) }`},
+		"another package's function field":        {"2", helperImp + `func f(e *kvmEntry, h kvmhelper.Hooks) error { return h.Wake(e.client) }`},
 
 		"gate-free kvmInput literal":   {"3", `func f(e *kvmEntry) *kvmInput { return &kvmInput{c: e.client} }`},
 		"empty kvmInput literal":       {"3", `func f() *kvmInput { return &kvmInput{} }`},
@@ -586,28 +678,40 @@ func allowed2(ctx context.Context, e *kvmEntry) error {
 		"client of the gate swapped":   {"3", `func f(k *kvmInput, e *kvmEntry) { k.c = e.client }`},
 		"method of kvmInput elsewhere": {"3", `func (k *kvmInput) again() error { return k.pass(func() error { return nil }) }`},
 		"converted to kvmInput":        {"3", ""}, // filled in below from the real kvmInput
+		"entry switched off":           {"3", `func f(e *kvmEntry) { e.strict = false }`},
+		"entry without the gate":       {"3", `func f() *kvmEntry { return &kvmEntry{key: "x"} }`},
+		"new entry":                    {"3", `func f() *kvmEntry { return new(kvmEntry) }`},
 
-		"typing.Type on the client":     {"4", typingImp + `func f(ctx context.Context, e *kvmEntry) error { return typing.Type(ctx, e.client, typing.Plan{}, 0, nil) }`},
-		"into any":                      {"4", `func f(e *kvmEntry) any { return e.client }`},
-		"into an interface of Close":    {"4", `import "io"` + "\n" + `func f(e *kvmEntry) io.Closer { return e.client }`},
-		"type assertion after any":      {"4", `var kept any` + "\n" + `func f(e *kvmEntry) error { kept = e.client; return kept.(interface{ WakeScreen() error }).WakeScreen() }`},
-		"explicit conversion":           {"4", `func f(e *kvmEntry) { _ = any(e.client) }`},
-		"map key":                       {"4", `var seen = map[any]bool{}` + "\n" + `func f(e *kvmEntry) { seen[e.client] = true }`},
-		"map literal key":               {"4", `func f(e *kvmEntry) map[any]bool { return map[any]bool{e.client: true} }`},
-		"slice element":                 {"4", `func f(e *kvmEntry) []any { return []any{e.client} }`},
-		"channel send":                  {"4", `var ch = make(chan any, 1)` + "\n" + `func f(e *kvmEntry) { ch <- e.client }`},
-		"variadic argument":             {"4", `import "fmt"` + "\n" + `func f(e *kvmEntry) { fmt.Println(e.client) }`},
-		"embedded client, interface":    {"4", kvmImp + typingImp + `type wrap struct{ *kvm.Client }` + "\n" + `func f(ctx context.Context, e *kvmEntry) error { return typing.Type(ctx, wrap{e.client}, typing.Plan{}, 0, nil) }`},
-		"multiple values into any":      {"4", kvmImp + `func two(e *kvmEntry) (*kvm.Client, error) { return e.client, nil }` + "\n" + `func f(e *kvmEntry) (any, error) { return two(e) }`},
-		"generic identity":              {"5", `func id[T any](x T) T { return x }` + "\n" + `func f(e *kvmEntry) { _ = id(e.client) }`},
-		"generic constraint":            {"5", `func wake[C interface{ WakeScreen() error }](c C) error { return c.WakeScreen() }` + "\n" + `func f(e *kvmEntry) error { return wake(e.client) }`},
-		"generic over the entries":      {"5", `func each[T any](m map[string]T, f func(T)) { for _, v := range m { f(v) } }` + "\n" + `func f(m *kvmManager) { each(m.entries, func(*kvmEntry) {}) }`},
-		"generic of another package":    {"5", kvmImp + `import "slices"` + "\n" + `func f(e *kvmEntry) bool { return slices.Contains([]*kvm.Client{e.client}, nil) }`},
-		"generic zero kvmInput":         {"5", `func zero[T any]() *T { return new(T) }` + "\n" + `var k = zero[kvmInput]()`},
-		"generic zero, another package": {"5", `import "sync"` + "\n" + `var k = sync.OnceValue(func() (g struct{ kvmInput }) { return })`},
-		"reflect":                       {"6", `import "reflect"` + "\n" + `func f(e *kvmEntry) { reflect.ValueOf(e).Elem().FieldByName("client").MethodByName("Wake" + "Screen").Call(nil) }`},
-		"unsafe":                        {"6", `import "unsafe"` + "\n" + `var p unsafe.Pointer`},
-		"redir":                         {"6", `import "github.com/Srv-02/openlamt/internal/redir"` + "\n" + `var c redir.Config`},
+		"typing.Type on the client":  {"4", typingImp + `func f(ctx context.Context, e *kvmEntry) error { return typing.Type(ctx, e.client, typing.Plan{}, 0, nil) }`},
+		"into any":                   {"4", `func f(e *kvmEntry) any { return e.client }`},
+		"into an interface of Close": {"4", `import "io"` + "\n" + `func f(e *kvmEntry) io.Closer { return e.client }`},
+		"type assertion after any":   {"4", `var kept any` + "\n" + `func f(e *kvmEntry) error { kept = e.client; return kept.(interface{ WakeScreen() error }).WakeScreen() }`},
+		"explicit conversion":        {"4", `func f(e *kvmEntry) { _ = any(e.client) }`},
+		"map key":                    {"4", `var seen = map[any]bool{}` + "\n" + `func f(e *kvmEntry) { seen[e.client] = true }`},
+		"map literal key":            {"4", `func f(e *kvmEntry) map[any]bool { return map[any]bool{e.client: true} }`},
+		"slice element":              {"4", `func f(e *kvmEntry) []any { return []any{e.client} }`},
+		"channel send":               {"4", `var ch = make(chan any, 1)` + "\n" + `func f(e *kvmEntry) { ch <- e.client }`},
+		"variadic argument":          {"4", `import "fmt"` + "\n" + `func f(e *kvmEntry) { fmt.Println(e.client) }`},
+		"embedded client, interface": {"4", kvmImp + typingImp + `type wrap struct{ *kvm.Client }` + "\n" + `func f(ctx context.Context, e *kvmEntry) error { return typing.Type(ctx, wrap{e.client}, typing.Plan{}, 0, nil) }`},
+		"range over a slice into an interface": {"4", kvmImp + `type waker interface{ WakeScreen() error }` + "\n" +
+			`func f(e *kvmEntry) error { var w waker; for _, w = range []*kvm.Client{e.client} {}; return w.WakeScreen() }`},
+		"range over a channel into an interface":   {"4", kvmImp + `func f(ch chan *kvm.Client) any { var w any; for w = range ch {}; return w }`},
+		"range over map keys into an interface":    {"4", kvmImp + `func f(m map[*kvm.Client]bool) any { var w any; for w = range m {}; return w }`},
+		"range over an iterator into an interface": {"4", kvmImp + `func f(e *kvmEntry) any { var w any; for w = range func(yield func(*kvm.Client) bool) { yield(e.client) } {}; return w }`},
+		"struct holding the client into any":       {"4", kvmImp + `func f(e *kvmEntry) any { return struct{ C *kvm.Client }{e.client} }`},
+		"pointer to the client into any":           {"4", `func f(e *kvmEntry) any { return &e.client }`},
+		"slice of clients into any":                {"4", kvmImp + `func f(e *kvmEntry) any { return []*kvm.Client{e.client} }`},
+		"named pointer to the client into any":     {"4", kvmImp + `type p *kvm.Client` + "\n" + `func f(e *kvmEntry) any { return p(e.client) }`},
+		"multiple values into any":                 {"4", kvmImp + `func two(e *kvmEntry) (*kvm.Client, error) { return e.client, nil }` + "\n" + `func f(e *kvmEntry) (any, error) { return two(e) }`},
+		"generic identity":                         {"5", `func id[T any](x T) T { return x }` + "\n" + `func f(e *kvmEntry) { _ = id(e.client) }`},
+		"generic constraint":                       {"5", `func wake[C interface{ WakeScreen() error }](c C) error { return c.WakeScreen() }` + "\n" + `func f(e *kvmEntry) error { return wake(e.client) }`},
+		"generic over the entries":                 {"5", `func each[T any](m map[string]T, f func(T)) { for _, v := range m { f(v) } }` + "\n" + `func f(m *kvmManager) { each(m.entries, func(*kvmEntry) {}) }`},
+		"generic of another package":               {"5", kvmImp + `import "slices"` + "\n" + `func f(e *kvmEntry) bool { return slices.Contains([]*kvm.Client{e.client}, nil) }`},
+		"generic zero kvmInput":                    {"5", `func zero[T any]() *T { return new(T) }` + "\n" + `var k = zero[kvmInput]()`},
+		"generic zero, another package":            {"5", `import "sync"` + "\n" + `var k = sync.OnceValue(func() (g struct{ kvmInput }) { return })`},
+		"reflect":                                  {"6", `import "reflect"` + "\n" + `func f(e *kvmEntry) { reflect.ValueOf(e).Elem().FieldByName("client").MethodByName("Wake" + "Screen").Call(nil) }`},
+		"unsafe":                                   {"6", `import "unsafe"` + "\n" + `var p unsafe.Pointer`},
+		"redir":                                    {"6", `import "github.com/Srv-02/openlamt/internal/redir"` + "\n" + `var c redir.Config`},
 	}
 	// A struct like kvmInput, field by field, converted to one (rule 3 by the conversion alone).
 	{
@@ -636,17 +740,24 @@ func allowed2(ctx context.Context, e *kvmEntry) error {
 
 	// Changes of the real gate: imports added to its import block, code appended, edits made.
 	type gateCase struct {
-		rule, imports, code string
-		edits               [][2]string
+		file, rule, imports, code string // file: kvm_gate.go if ""
+		edits                     [][2]string
 	}
+	const snap = "img = h.c.SnapshotInto(img)"
 	gateChanges := map[string]gateCase{
-		"embedded client in the gate": {rule: "3", edits: [][2]string{{"\tonSent  func(k *kvmInput)\n}", "\tonSent  func(k *kvmInput)\n\t*kvm.Client\n}"}}},
-		"client into an interface":    {rule: "4", code: "func (k *kvmInput) raw() any { return k.c }"},
-		"generic in the gate":         {rule: "5", code: "func gateID[T any](x T) T { return x }\nvar _ = gateID[*kvm.Client]"},
-		"unsafe in the gate":          {rule: "6", imports: `"unsafe"`, code: "var _ unsafe.Pointer"},
+		"SnapshotInto as a method value in the feed":     {file: "record.go", rule: "1", edits: [][2]string{{snap, "snap := h.c.SnapshotInto\n\t\timg = snap(img)"}}},
+		"SnapshotInto in a stored literal in the feed":   {file: "record.go", rule: "1", edits: [][2]string{{snap, "take := func() { img = h.c.SnapshotInto(img) }\n\t\ttake()"}}},
+		"SnapshotInto, parenthesized method in the feed": {file: "record.go", rule: "1", edits: [][2]string{{snap, "img = (h.c.SnapshotInto)(img)"}}},
+		"embedded client in the gate":                    {rule: "3", edits: [][2]string{{"\tonSent  func(k *kvmInput)\n}", "\tonSent  func(k *kvmInput)\n\t*kvm.Client\n}"}}},
+		"client into an interface":                       {rule: "4", code: "func (k *kvmInput) raw() any { return k.c }"},
+		"generic in the gate":                            {rule: "5", code: "func gateID[T any](x T) T { return x }\nvar _ = gateID[*kvm.Client]"},
+		"unsafe in the gate":                             {rule: "6", imports: `"unsafe"`, code: "var _ unsafe.Pointer"},
 	}
 	for name, g := range gateChanges {
-		src := c.gate
+		if g.file == "" {
+			g.file = kvmGateFile
+		}
+		src := c.source(t, g.file)
 		if g.imports != "" {
 			src = strings.Replace(src, "import (\n", "import (\n\t"+g.imports+"\n", 1)
 		}
@@ -656,8 +767,8 @@ func allowed2(ctx context.Context, e *kvmEntry) error {
 			}
 			src = strings.Replace(src, e[0], e[1], 1)
 		}
-		v := c.check(t, true, map[string]string{kvmGateFile: src + "\n" + g.code + "\n"})
-		if !caught(v, kvmGateFile, g.rule) {
+		v := c.check(t, true, map[string]string{g.file: src + "\n" + g.code + "\n"})
+		if !caught(v, g.file, g.rule) {
 			t.Errorf("%s: not caught by rule %s (%v)", name, g.rule, v)
 		}
 	}
@@ -685,8 +796,8 @@ func allowed2(ctx context.Context, e *kvmEntry) error {
 // it no longer needs is removed, so the lists stay as short as the code allows.
 func TestKVMGateAllowListIsNeeded(t *testing.T) {
 	fset := token.NewFileSet()
-	files := parseKVMPackage(t, fset)
-	pkg, info := checkGatePackage(t, fset, files, newGateImporter(t, fset))
+	files := parseGatePackage(t, fset, "")
+	pkg, info := checkGatePackage(t, fset, files, newGateImporter(t, fset, ""))
 	without := func(m map[string]bool, k string) map[string]bool {
 		out := maps.Clone(m)
 		delete(out, k)

@@ -773,7 +773,10 @@ func (s *server) kvmTypeText(ctx context.Context, req *mcp.CallToolRequest, in t
 	if in.Secret {
 		rec.action += ", secret"
 	}
-	tls, res, err := s.confirmInput(req, fav, "kvm_type_text", in, typePrompt(plan, in.Secret), in.Secret)
+	// Without layout in the call, the layout comes from the favorite, which may change while the
+	// question is open: the answer holds for the layout the question showed (#219).
+	bound := withState{Input: in, State: "layout " + string(layout)}
+	tls, res, err := s.confirmInput(req, fav, "kvm_type_text", bound, typePrompt(plan, in.Secret), in.Secret)
 	if res != nil || err != nil {
 		return res, typeOutput{}, err
 	}

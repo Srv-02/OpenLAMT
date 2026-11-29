@@ -70,13 +70,23 @@ func (s *server) callState(tool string, in any, fav favorites.Favorite) string {
 
 // callKey names the call of tool with the decoded input in, for bindState: the tool name and the
 // input as JSON. The input is the struct the SDK decoded from the arguments, never filled from
-// server state, so both rounds of a question give the same key.
+// server state, so both rounds of a question give the same key. The deliberate exception is
+// withState: server state that the question shows and the call acts on is bound with the input,
+// so a change of it between the rounds gets the stale-call refusal.
 func callKey(tool string, in any) string {
 	b, err := json.Marshal(in)
 	if err != nil {
 		panic(err) // the inputs are plain structs
 	}
 	return tool + "\x00" + string(b)
+}
+
+// withState is the input of a call with server state that its question shows and that the call
+// acts on, such as the keyboard layout kvm_type_text resolved (#219). Passed to callKey in
+// place of the input, it binds the answer to both.
+type withState struct {
+	Input any    `json:"input"`
+	State string `json:"state"`
 }
 
 // confirmChange asks the person in the MCP client before c, as the app does: orange and red

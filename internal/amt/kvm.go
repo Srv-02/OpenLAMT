@@ -43,8 +43,8 @@ func (e *KVMError) Error() string {
 	return fmt.Sprintf("kvm %s failed: device returned ReturnValue %d", e.Step, e.ReturnValue)
 }
 
-// RedirectionOffError: a redirection feature is off on the device and Config.NeverEnable
-// forbids switching it on. Feature is "redirection" (the listener KVM, SOL and IDE-R need),
+// RedirectionOffError: a redirection feature is off on the device and Config.NeverEnable (or,
+// for the listener, Config.NeverEnableListener) forbids switching it on. Feature is "redirection" (the listener KVM, SOL and IDE-R need),
 // "KVM", "SOL" or "IDE-R". Nothing was written.
 type RedirectionOffError struct{ Feature string }
 
@@ -64,7 +64,7 @@ func (d *Device) ensureListener(ctx context.Context) (redirection.RedirectionRes
 		return cur, fmt.Errorf("get redirection service: %w: AMT_RedirectionService", ErrIncompleteResponse)
 	}
 	if !cur.ListenerEnabled {
-		if d.cfg.NeverEnable {
+		if d.cfg.NeverEnable || d.cfg.NeverEnableListener {
 			return cur, &RedirectionOffError{Feature: "redirection"}
 		}
 		if err := ctx.Err(); err != nil {

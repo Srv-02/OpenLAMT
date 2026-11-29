@@ -40,7 +40,11 @@ const (
 // amt.ErrConsentRequired before it shows a code. The WS-Man session is closed again; the KVM
 // client has its own socket.
 func (s *server) openKVM(ctx context.Context, fav favorites.Favorite, o kvmOpen) (*kvm.Client, []string, error) {
-	sess, _, warnings, err := s.openFavEnable(ctx, fav, !o.passive && s.mayEnable(o.agreed))
+	enable := grantNone
+	if !o.passive {
+		enable = s.mayEnable(o.agreed)
+	}
+	sess, _, warnings, err := s.openFavEnable(ctx, fav, enable)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -201,28 +205,49 @@ func (s *server) enableAsks() bool {
 	return s.cfg.Enabled(GroupSettings) && s.cfg.RequireClientConfirmation
 }
 
-// enableAnswered checks the answer to the question of confirmEnable that req carries, if any:
-// agreed true for an accepted one.
-func (s *server) enableAnswered(req *mcp.CallToolRequest, fav favorites.Favorite, tool string, in any) (agreed bool, err error) {
-	if _, ok := req.Params.InputResponses[confirmKey]; !ok || !s.enableAsks() {
-		return false, nil
+// enableAnswered checks the answer to the question of confirmEnable that req carries, if any,
+// and returns what the person agreed to turn on: the redirection port and the feature when the
+// question was about the port, else only the feature (off, the amt name of the call's feature:
+// "KVM" or "SOL"). Without an answer it is grantNone (#223).
+func (s *server) enableAnswered(req *mcp.CallToolRequest, fav favorites.Favorite, tool string, in any, off string) (grant, error) {
+	if !s.enableAsks() {
+		return grantNone, nil
 	}
-	if _, err := s.confirmEnable(req, fav, tool, in, "", ""); err != nil {
-		return false, err
+	i, answered, err := s.checkAnswer(req, staleChange, s.enableState(fav, tool, in, "redirection"), s.enableState(fav, tool, in, off))
+	switch {
+	case !answered:
+		return grantNone, nil
+	case err != nil:
+		return grantNone, err
+	case i == 0:
+		return grantAll, nil
 	}
-	return true, nil
+	return grantFeature, nil
+}
+
+// enableState is what the question of confirmEnable is bound to: the call and what the first
+// try found off, so the answer turns on only what the question named (#223).
+func (s *server) enableState(fav favorites.Favorite, tool string, in any, off string) string {
+	return s.callState(tool, withState{Input: in, State: "off " + off}, fav)
 }
 
 // confirmEnable asks before kvm_connect or sol_connect turns feature on, which off (the
 // Feature of the *amt.RedirectionOffError of the first try) found off: the question of
-// set_remote_features, bound to the call and the favorite.
+// set_remote_features, bound to the call, what is off and the favorite (enableState).
 func (s *server) confirmEnable(req *mcp.CallToolRequest, fav favorites.Favorite, tool string, in any, feature, off string) (*mcp.CallToolResult, error) {
 	what := "turn " + feature + " on"
 	if off == "redirection" {
 		what = "turn on the redirection port (needed for KVM, Serial over LAN and IDE-R), and " + feature + " if it is off too"
 	}
 	what += " (it is off on the device; this changes a device setting, and it stays on)"
-	return s.confirmChange(req, change{tool: tool, in: in, what: what}, fav, "")
+	return s.confirmChange(req, change{tool: tool, in: withState{Input: in, State: "off " + off}, what: what}, fav, "")
+}
+
+// errPortTurnedOff refuses kvm_connect or sol_connect (tool) whose answer agreed to turn only
+// feature on, when the redirection port was turned off while the question was open (#223).
+func errPortTurnedOff(fav favorites.Favorite, feature, tool string) error {
+	return refuse("The redirection port of %q was turned off while the question was open, and the answer agreed only to turn %s on. "+
+		"Nothing was turned on; call %s again to be asked about both.", fav.DisplayName(), feature, tool)
 }
 
 func (s *server) kvmConnect(ctx context.Context, req *mcp.CallToolRequest, in kvmConnectInput, rec *record) (*mcp.CallToolResult, kvmConnectOutput, error) {
@@ -238,7 +263,7 @@ func (s *server) kvmConnect(ctx context.Context, req *mcp.CallToolRequest, in kv
 	if err != nil {
 		return nil, kvmConnectOutput{}, err
 	}
-	agreed, err := s.enableAnswered(req, fav, "kvm_connect", in)
+	agreed, err := s.enableAnswered(req, fav, "kvm_connect", in, "KVM")
 	if err != nil {
 		return nil, kvmConnectOutput{}, err
 	}
@@ -278,7 +303,10 @@ func (s *server) kvmConnect(ctx context.Context, req *mcp.CallToolRequest, in kv
 		return nil
 	})
 	var off *amt.RedirectionOffError
-	if !agreed && s.enableAsks() && errors.As(err, &off) {
+	if s.enableAsks() && errors.As(err, &off) {
+		if agreed != grantNone { // only grantFeature stops at the port
+			return nil, kvmConnectOutput{}, errPortTurnedOff(fav, "KVM", "kvm_connect")
+		}
 		res, err := s.confirmEnable(req, fav, "kvm_connect", in, "KVM", off.Feature)
 		return res, kvmConnectOutput{}, err
 	}

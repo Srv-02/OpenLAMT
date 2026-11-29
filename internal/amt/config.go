@@ -30,6 +30,11 @@ type Config struct {
 	// fail with *RedirectionOffError instead of writing when the listener, KVM, SOL or IDE-R is
 	// off. openlamt-mcp sets it in read_only mode; the app never does.
 	NeverEnable bool
+	// NeverEnableListener forbids switching only the redirection listener (the redirection port)
+	// on: OpenKVM, OpenSOL and OpenIDER fail with *RedirectionOffError{Feature: "redirection"}
+	// when it is off, but may still switch their feature on. openlamt-mcp sets it when the person
+	// agreed to turn on the feature only.
+	NeverEnableListener bool
 
 	dialContext func(ctx context.Context, network, addr string) (net.Conn, error) // tests only; nil = net.Dialer
 }

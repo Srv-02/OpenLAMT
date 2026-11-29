@@ -129,7 +129,7 @@
   <li><code>kvm_record_start</code> and <code>kvm_record_stop</code> record the screen as a video, see <a href="#record">Record and document</a>.</li>
   <li><code>kvm_send_keys</code> presses keys and combinations such as <code>Ctrl+Alt+Delete</code>. <code>kvm_mouse</code> moves, clicks and scrolls at a point of the last screenshot. <code>kvm_type_text</code> types text in the keyboard layout of the favorite.</li>
   <li>AMT allows one KVM session per device. While the agent holds it, the app cannot connect KVM to that device, and the other way round. The session closes with <code>kvm_disconnect</code>, after five minutes without a call, or when the MCP client stops the server.</li>
-  <li>If KVM is off on the device, <code>kvm_connect</code> turns it on. That is a settings change: it needs the group <code>settings</code> and, with <code>require_client_confirmation</code>, your answer to a question. Without <code>settings</code>, the call says what to turn on. The wake key that <code>kvm_connect</code> presses on a new session needs <code>kvm_input</code>.</li>
+  <li>If KVM is off on the device, <code>kvm_connect</code> turns it on. That is a settings change: it needs the group <code>settings</code> and, with <code>require_client_confirmation</code>, your answer to a question. It turns on only what the question names: if the redirection port is turned off while the question is open, the call is refused, and the next call asks about both. Without <code>settings</code>, the call says what to turn on. The wake key that <code>kvm_connect</code> presses on a new session needs <code>kvm_input</code>.</li>
 </ul>
 
 <h3 id="record">Record and document</h3>

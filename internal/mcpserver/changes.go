@@ -81,6 +81,10 @@ func callKey(tool string, in any) string {
 	return tool + "\x00" + string(b)
 }
 
+// staleChange refuses an answer that was given for another change (see confirmChange).
+const staleChange = "The arguments of the call or the favorite changed while the question was open, so the answer was for another change. " +
+	"Nothing was sent to the device; call the tool again."
+
 // withState is the input of a call with server state that its question shows and that the call
 // acts on, such as the keyboard layout kvm_type_text resolved (#219). Passed to callKey in
 // place of the input, it binds the answer to both.
@@ -111,9 +115,7 @@ func (s *server) confirmChange(req *mcp.CallToolRequest, c change, fav favorites
 		msg += "\n\n" + n
 	}
 	msg += "\n\nAllow it?"
-	q := question{message: msg, state: s.callState(c.tool, c.in, fav), risk: risky, noTLS: c.noTLS,
-		stale: "The arguments of the call or the favorite changed while the question was open, so the answer was for another change. " +
-			"Nothing was sent to the device; call the tool again."}
+	q := question{message: msg, state: s.callState(c.tool, c.in, fav), risk: risky, noTLS: c.noTLS, stale: staleChange}
 	if risky {
 		q.title = fmt.Sprintf("I understand the risk for %q (%s)", fav.DisplayName(), fav.Host)
 	}

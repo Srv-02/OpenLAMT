@@ -69,3 +69,31 @@ func TestFakeRedirectionHonoursNeverEnable(t *testing.T) {
 		t.Fatalf("enabled %v", got)
 	}
 }
+
+// TestFakeRedirectionHonoursNeverEnableListener: the listener is refused, the feature itself
+// is still switched on.
+func TestFakeRedirectionHonoursNeverEnableListener(t *testing.T) {
+	open := func(dev *Fake) *Session {
+		t.Helper()
+		s, _, err := Open(ctx, amt.Config{Host: "device.example.com", Username: "admin", NeverEnableListener: true}, nil, ConnectFake(dev))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	dev := &Fake{}
+	dev.Redirection().ListenerOff, dev.Redirection().SOLOff = true, true
+	var re *amt.RedirectionOffError
+	if _, err := open(dev).OpenSOL(ctx, nil); !errors.As(err, &re) || re.Feature != "redirection" {
+		t.Fatalf("listener: err = %v", err)
+	}
+	if got := dev.RedirectionEnabled(); len(got) != 0 {
+		t.Fatalf("enabled %v despite NeverEnableListener", got)
+	}
+	dev = &Fake{}
+	dev.Redirection().SOLOff = true
+	_, _ = open(dev).OpenSOL(ctx, nil) // the dial fails (no server); the enabling came first
+	if got := dev.RedirectionEnabled(); !reflect.DeepEqual(got, []string{"SOL"}) {
+		t.Fatalf("enabled %v", got)
+	}
+}

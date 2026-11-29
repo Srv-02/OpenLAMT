@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -153,5 +154,59 @@ func TestMouseRefusesAScreenshotSizeChangedBeforeSending(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if ev := pointerEvents(srv); len(ev) != 0 {
 		t.Fatalf("pointer events after the size changed: %v", ev)
+	}
+}
+
+// TestConnectTurnsOnOnlyWhatWasConfirmed (#223): kvm_connect and sol_connect ask before they
+// turn their feature on. When the redirection port is turned off while the question "turn KVM
+// on" is open, the answer does not turn the port on: the call is refused and nothing changes.
+// The next call asks about both and turns on both.
+func TestConnectTurnsOnOnlyWhatWasConfirmed(t *testing.T) {
+	for _, proto := range protocols {
+		for _, c := range []struct{ tool, feature, asked string }{
+			{"kvm_connect", "KVM", "turn KVM on (it is off"},
+			{"sol_connect", "SOL", "turn Serial over LAN (SOL) on (it is off"},
+		} {
+			t.Run(protoName(proto)+"/"+c.tool, func(t *testing.T) {
+				h := newExactHarness(t, proto)
+				f := h.addDevice("NUC", "192.0.2.10", true)
+				addKVM(t, f, kvmtest.Options{})
+				d := addSOL(t, f)
+				if c.feature == "KVM" {
+					f.Redirection().KVMOff = true
+				} else {
+					f.Redirection().SOLOff = true
+				}
+				h.start()
+
+				text, isErr := h.callWithChange(c.tool, dev("NUC"), func() { f.Redirection().ListenerOff = true })
+				if !isErr || !strings.Contains(text, "turned off while the question was open") {
+					t.Fatalf("port turned off while asked: isError=%v %q", isErr, text)
+				}
+				if proto != "" && (len(h.asked) != 1 || !strings.Contains(h.asked[0], c.asked)) {
+					t.Fatalf("asked %q", h.asked)
+				}
+				if got := f.RedirectionEnabled(); len(got) != 0 {
+					t.Fatalf("turned on %v with an answer for %s only", got, c.feature)
+				}
+
+				h.asked = nil
+				if c.feature == "SOL" {
+					d.accept()
+				}
+				if text, isErr := h.callWithChange(c.tool, dev("NUC"), func() {}); isErr {
+					t.Fatalf("the next call: %q", text)
+				}
+				if c.feature == "SOL" {
+					d.peer()
+				}
+				if proto != "" && (len(h.asked) != 1 || !strings.Contains(h.asked[0], "turn on the redirection port")) {
+					t.Fatalf("asked %q", h.asked)
+				}
+				if got := f.RedirectionEnabled(); !reflect.DeepEqual(got, []string{"redirection", c.feature}) {
+					t.Fatalf("turned on %v", got)
+				}
+			})
+		}
 	}
 }

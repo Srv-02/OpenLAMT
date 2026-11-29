@@ -723,7 +723,7 @@ func TestSOLTranscriptChaosSendsNothingUnrecorded(t *testing.T) {
 		conns []*solConn
 	)
 	open := h.srv.s.sol.open
-	h.srv.s.sol.open = func(ctx context.Context, fav favorites.Favorite, code consentCode, agreed bool) (*solConn, []string, error) {
+	h.srv.s.sol.open = func(ctx context.Context, fav favorites.Favorite, code consentCode, agreed grant) (*solConn, []string, error) {
 		c, w, err := open(ctx, fav, code, agreed)
 		if err == nil {
 			mu.Lock()

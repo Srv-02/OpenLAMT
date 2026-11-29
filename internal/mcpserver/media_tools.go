@@ -22,7 +22,11 @@ import (
 // openIDER mounts img on the device of fav: login check, IDE-R turned on if off, consent with
 // code. The WS-Man session is closed again; the IDE-R client has its own socket.
 func (s *server) openIDER(ctx context.Context, fav favorites.Favorite, img ider.Image, code consentCode, agreed bool) (*ider.Client, []string, error) {
-	sess, warnings, err := s.openRedirection(ctx, fav, agreed)
+	enable := grantNone
+	if agreed { // the mount question names the redirection port and IDE-R
+		enable = grantAll
+	}
+	sess, warnings, err := s.openRedirection(ctx, fav, enable)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -231,7 +235,7 @@ func (s *server) mediaMount(ctx context.Context, req *mcp.CallToolRequest, in me
 	if err := s.media.free(fav); err != nil {
 		return nil, mediaMountOutput{}, err
 	}
-	if res, err := s.confirmMount(req, fav, in, src, size, mountPrompt(src, in.Path, size, s.mayEnable(true))); res != nil || err != nil {
+	if res, err := s.confirmMount(req, fav, in, src, size, mountPrompt(src, in.Path, size, s.mayEnable(grantAll) != grantNone)); res != nil || err != nil {
 		return res, mediaMountOutput{}, err
 	}
 	// The mount question, if any, said that IDE-R is turned on: the answer covers it.

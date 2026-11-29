@@ -17,7 +17,7 @@ import (
 // kvmOpen says how a KVM session is opened.
 type kvmOpen struct {
 	code   consentCode // the consent code of the call; may be empty
-	agreed bool        // the person in the MCP client agreed to turn KVM on (see server.mayEnable)
+	agreed grant       // what the person in the MCP client agreed to turn on (see server.mayEnable)
 	// passive: a recording opens the session again by itself. It never turns KVM on and never
 	// starts user consent, so the device shows no code that nobody asked for.
 	passive bool
@@ -455,7 +455,7 @@ func (m *kvmManager) imageSize(fav favorites.Favorite) (w, h int) {
 // connect opens the session of the device of fav, or keeps the running one (already true), and
 // runs fn with the entry locked. A session that ended is opened again with code; agreed goes to
 // the opener.
-func (m *kvmManager) connect(ctx context.Context, fav favorites.Favorite, code consentCode, agreed bool, fn func(e *kvmEntry, already bool) error) error {
+func (m *kvmManager) connect(ctx context.Context, fav favorites.Favorite, code consentCode, agreed grant, fn func(e *kvmEntry, already bool) error) error {
 	key := favKey(fav)
 	for {
 		m.mu.Lock()
@@ -484,7 +484,7 @@ func (m *kvmManager) connect(ctx context.Context, fav favorites.Favorite, code c
 }
 
 // connectLocked is connect on the locked entry e; retry: e was closed meanwhile, start over.
-func (m *kvmManager) connectLocked(ctx context.Context, e *kvmEntry, created bool, fav favorites.Favorite, code consentCode, agreed bool,
+func (m *kvmManager) connectLocked(ctx context.Context, e *kvmEntry, created bool, fav favorites.Favorite, code consentCode, agreed grant,
 	fn func(e *kvmEntry, already bool) error) (retry bool, err error) {
 	opened, late := false, false
 	for {

@@ -46,15 +46,15 @@ func newMediaDevice(t *testing.T, dev *session.Fake) *mediaHarness {
 	srv := idertest.Start(t, idertest.Options{Username: "admin", Password: "pw"})
 	dev.FP, dev.IDERAddr, dev.IDERUser, dev.IDERPassword = fp, srv.Addr, "admin", "pw"
 	dev.Cfg.Settings.Features.IDER = true
-	h := &mediaHarness{deviceHarness: newDevice(t, test.NewTempApp(t), dev, true), srv: srv,
+	h := &mediaHarness{deviceHarness: newDevice(t, newTestApp(t), dev, true), srv: srv,
 		events: make(chan string, 256), bootGo: make(chan struct{}), peers: make(chan *idertest.Peer, 4), asked: make(chan func(string, bool), 4),
 		clock: time.Now()}
 	h.m = h.d.media
-	h.m.onEvent = func(e string) { h.events <- e }
+	h.m.onEvent = func(e string) { hook(t, h.events, e) }
 	h.m.ticker = func(each func()) func() { h.tick = each; return func() { h.tick = nil } }
 	h.m.now = func() time.Time { return h.clock }
 	h.m.beforeBoot = func() { <-h.bootGo }
-	h.d.askConsent = func(answer func(string, bool)) func() { h.asked <- answer; return func() {} }
+	h.d.askConsent = func(answer func(string, bool)) func() { hook(t, h.asked, answer); return func() {} }
 	h.d.settings.SetHideFolderMountHint(true) // the hint has its own tests
 	return h
 }
@@ -62,16 +62,19 @@ func newMediaDevice(t *testing.T, dev *session.Fake) *mediaHarness {
 // wait reads events until want arrived.
 func (h *mediaHarness) wait(t *testing.T, want string) {
 	t.Helper()
-	timeout := time.After(5 * time.Second)
-	for {
-		select {
-		case e := <-h.events:
-			if e == want {
-				return
+	if !uiWait(5*time.Second*raceScale, func() bool {
+		for {
+			select {
+			case e := <-h.events:
+				if e == want {
+					return true
+				}
+			default:
+				return false
 			}
-		case <-timeout:
-			t.Fatalf("no %q event (phase %d, errors %d)", want, h.m.phase, len(h.errs))
 		}
+	}) {
+		t.Fatalf("no %q event (phase %d, errors %d)", want, h.m.phase, len(h.errs))
 	}
 }
 
@@ -83,14 +86,18 @@ func (h *mediaHarness) waitAll(t *testing.T, want ...string) {
 	for _, w := range want {
 		missing[w] = true
 	}
-	timeout := time.After(5 * time.Second)
-	for len(missing) > 0 {
-		select {
-		case e := <-h.events:
-			delete(missing, e)
-		case <-timeout:
-			t.Fatalf("missing events %v (phase %d, errors %d)", missing, h.m.phase, len(h.errs))
+	if !uiWait(5*time.Second*raceScale, func() bool {
+		for len(missing) > 0 {
+			select {
+			case e := <-h.events:
+				delete(missing, e)
+			default:
+				return false
+			}
 		}
+		return true
+	}) {
+		t.Fatalf("missing events %v (phase %d, errors %d)", missing, h.m.phase, len(h.errs))
 	}
 }
 
@@ -166,15 +173,32 @@ func (h *mediaHarness) mountISO(t *testing.T, path string) *idertest.Peer {
 	if h.m.phase != mediaMounted {
 		t.Fatalf("not mounted: phase %d, errors %d", h.m.phase, len(h.errs))
 	}
-	return <-h.peers
+	return take(t, h.peers)
+}
+
+// releaseBoot lets the session call of tapBoot go. The send is unbuffered: a bounded wait with a
+// clear message replaces a send that would block the test without a timeout.
+func (h *mediaHarness) releaseBoot(t *testing.T) {
+	t.Helper()
+	if !uiWait(5*time.Second*raceScale, func() bool {
+		select {
+		case h.bootGo <- struct{}{}:
+			return true
+		default:
+			return false
+		}
+	}) {
+		t.Fatal("boot call not waiting")
+	}
 }
 
 // tapBoot taps "Boot from ISO on next start" and waits for the session call. The call waits
-// until the tap has returned: the test driver runs fyne.Do at once.
+// until the tap has returned: the tap runs on the test goroutine, which applies the
+// posted callbacks only while it waits.
 func (h *mediaHarness) tapBoot(t *testing.T) {
 	t.Helper()
 	h.tapItem(t, itemBoot)
-	h.bootGo <- struct{}{}
+	h.releaseBoot(t)
 	h.wait(t, "boot")
 }
 
@@ -339,7 +363,7 @@ func TestMediaMountISOShowsStatistics(t *testing.T) {
 		t.Fatalf("menu after idle %q", h.m.line.Detail())
 	}
 	if len(h.errs) != 0 {
-		t.Fatalf("errors: %v", <-h.errs)
+		t.Fatalf("errors: %v", take(t, h.errs))
 	}
 }
 
@@ -376,12 +400,12 @@ func TestMediaEnableRedirection(t *testing.T) {
 	h.wait(t, "settings")
 	test.Tap(h.question(t, "Enable media redirection?")[1])
 	h.wait(t, "opened")
-	<-h.peers
+	take(t, h.peers)
 	if h.m.phase != mediaMounted || h.m.line.Name() != "firmware-tools" || len(dev.IDERStarts()) != 1 {
 		t.Fatalf("Enable: phase %d", h.m.phase)
 	}
 	if len(h.errs) != 0 {
-		t.Fatalf("errors: %v", <-h.errs)
+		t.Fatalf("errors: %v", take(t, h.errs))
 	}
 }
 
@@ -395,23 +419,23 @@ func TestMediaOpenErrorClosesImage(t *testing.T) {
 	h.m.pickFolder = func(chosen func(string)) { chosen(dir) }
 	h.tapItem(t, itemFolder)
 	h.wait(t, "opened")
-	if err := <-h.errs; !errors.Is(err, boom) || h.m.phase != mediaIdle || len(cachedISOs(t)) != 0 || h.d.mediaLine.Visible() {
+	if err := take(t, h.errs); !errors.Is(err, boom) || h.m.phase != mediaIdle || len(cachedISOs(t)) != 0 || h.d.mediaLine.Visible() {
 		t.Fatalf("err %v phase %d images %v", err, h.m.phase, cachedISOs(t))
 	}
 
 	dev.IDERErr = nil
 	dev.Consent, dev.ConsentCode = true, "123456"
 	h.tapItem(t, itemFolder)
-	(<-h.asked)("", false)
+	take(t, h.asked)("", false)
 	h.wait(t, "opened")
 	if h.m.phase != mediaIdle || len(h.errs) != 0 || len(cachedISOs(t)) != 0 {
 		t.Fatalf("cancelled consent: phase %d errors %d images %v", h.m.phase, len(h.errs), cachedISOs(t))
 	}
 	h.serve(t)
 	h.tapItem(t, itemFolder)
-	(<-h.asked)("123456", true)
+	take(t, h.asked)("123456", true)
 	h.wait(t, "opened")
-	<-h.peers
+	take(t, h.peers)
 	if h.m.phase != mediaMounted {
 		t.Fatalf("consent given: phase %d", h.m.phase)
 	}
@@ -434,7 +458,7 @@ func TestMediaFolderBuildCancel(t *testing.T) {
 		}
 	}
 	h.tapItem(t, itemFolder)
-	<-progressed // the build waits in the hook: the window is ours
+	take(t, progressed) // the build waits in the hook: the window is ours
 	if h.m.phase != mediaPreparing || h.m.menu == nil || h.labels() != "| "+lang.L("Cancel") || h.m.line.Name() != "firmware-tools" {
 		t.Fatalf("preparing: phase %d items %q", h.m.phase, h.labels())
 	}
@@ -494,7 +518,7 @@ func TestMediaBootItem(t *testing.T) {
 	if !h.m.items.boot.Checked || !h.m.items.boot.Disabled {
 		t.Fatalf("while setting: checked %v disabled %v", h.m.items.boot.Checked, h.m.items.boot.Disabled)
 	}
-	h.bootGo <- struct{}{}
+	h.releaseBoot(t)
 	h.wait(t, "boot")
 	if n, c := dev.ISOCalls(); n != 1 || c != 0 || !h.m.items.boot.Checked || h.m.items.boot.Disabled || !h.m.bootNext {
 		t.Fatalf("on: calls %d %d checked %v", n, c, h.m.items.boot.Checked)
@@ -507,7 +531,7 @@ func TestMediaBootItem(t *testing.T) {
 	dev.NextBootErr = boom
 	h.tapBoot(t)
 	h.openMenu(t)
-	if err := <-h.errs; !errors.Is(err, boom) || h.m.items.boot.Checked || h.m.bootNext || h.m.items.boot.Disabled {
+	if err := take(t, h.errs); !errors.Is(err, boom) || h.m.items.boot.Checked || h.m.bootNext || h.m.items.boot.Disabled {
 		t.Fatalf("failure: err %v checked %v", err, h.m.items.boot.Checked)
 	}
 }
@@ -554,7 +578,7 @@ func TestMediaSessionEndedByDevice(t *testing.T) {
 	if h.m.phase != mediaIdle || h.d.mediaLine.Visible() || h.m.menu == nil || h.labels() != "Mount ISO… Mount Folder…" {
 		t.Fatalf("phase %d status %q", h.m.phase, h.d.mediaLine.Text)
 	}
-	if err := <-h.errs; !errors.Is(err, ider.ErrClosedByDevice) {
+	if err := take(t, h.errs); !errors.Is(err, ider.ErrClosedByDevice) {
 		t.Fatalf("reported %v", err)
 	}
 	if _, cl := dev.ISOCalls(); cl != 1 {
@@ -588,7 +612,7 @@ func TestMediaButtonActiveWhileMounted(t *testing.T) {
 		}
 	}
 	h.tapItem(t, itemFolder)
-	<-progressed
+	take(t, progressed)
 	want("building", false)
 	h.tapItem(t, itemCancel)
 	close(release)
@@ -609,7 +633,7 @@ func TestMediaButtonActiveWhileMounted(t *testing.T) {
 	p.Close(t)
 	h.wait(t, "ended")
 	want("ended by the device", false)
-	if err := <-h.errs; !errors.Is(err, ider.ErrClosedByDevice) {
+	if err := take(t, h.errs); !errors.Is(err, ider.ErrClosedByDevice) {
 		t.Fatalf("reported %v", err)
 	}
 }
@@ -701,9 +725,7 @@ func TestCloseWindowWithISOAsks(t *testing.T) {
 	interceptOf(h.d.win)()
 	test.Tap(h.question(t, "An ISO is still mounted")[1])
 	recv(t, h.closed)
-	select {
-	case <-c.Done():
-	case <-time.After(5 * time.Second):
+	if _, ok := takeWithin(c.Done(), 5*time.Second*raceScale); !ok {
 		t.Fatal("ISO not unmounted")
 	}
 	waitFor(t, func() bool { _, cl := dev.ISOCalls(); return cl == 1 })
@@ -749,9 +771,7 @@ func TestMismatchUnmounts(t *testing.T) {
 	if h.m.phase != mediaIdle || h.m.menu != nil || !h.d.mediaBtn.Disabled() || h.d.mediaLine.Visible() {
 		t.Fatalf("after abort: phase %d", h.m.phase)
 	}
-	select {
-	case <-c.Done():
-	case <-time.After(5 * time.Second):
+	if _, ok := takeWithin(c.Done(), 5*time.Second*raceScale); !ok {
 		t.Fatal("ISO not unmounted")
 	}
 	if _, cl := dev.ISOCalls(); cl != 0 {
@@ -821,14 +841,14 @@ func TestExitWaitsForUnmounting(t *testing.T) {
 	h.serve(t)
 	h.tapItem(t, itemFolder)
 	h.wait(t, "opened")
-	<-h.peers
+	take(t, h.peers)
 	h.tapBoot(t)
 	if len(cachedISOs(t)) != 1 {
 		t.Fatalf("folder ISO %v", cachedISOs(t))
 	}
 	interceptOf(h.d.win)()
 	test.Tap(h.question(t, "An ISO is still mounted")[1])
-	if !h.d.exitWork.wait(5 * time.Second) {
+	if !h.d.exitWork.wait(5 * time.Second * raceScale) {
 		t.Fatal("unmounting did not finish")
 	}
 	if _, cl := dev.ISOCalls(); cl != 1 || len(cachedISOs(t)) != 0 {
@@ -853,7 +873,7 @@ func TestExitWaitsForACancelledFolderBuild(t *testing.T) {
 		}
 	}
 	h.tapItem(t, itemFolder)
-	<-progressed
+	take(t, progressed)
 	interceptOf(h.d.win)()
 	test.Tap(h.question(t, "An ISO is still mounted")[1])
 	recv(t, h.closed)
@@ -861,7 +881,7 @@ func TestExitWaitsForACancelledFolderBuild(t *testing.T) {
 		t.Fatal("did not wait for the build")
 	}
 	close(release)
-	if !h.d.exitWork.wait(5*time.Second) || len(cachedISOs(t)) != 0 {
+	if !h.d.exitWork.wait(5*time.Second*raceScale) || len(cachedISOs(t)) != 0 {
 		t.Fatalf("images %v", cachedISOs(t))
 	}
 }
@@ -885,22 +905,20 @@ func TestCloseWhileSettingTheBootOptionClearsItAfterwards(t *testing.T) {
 	interceptOf(h.d.win)()
 	test.Tap(h.question(t, "An ISO is still mounted")[1])
 	recv(t, h.closed)
-	select {
-	case <-c.Done():
-	case <-time.After(5 * time.Second):
+	if _, ok := takeWithin(c.Done(), 5*time.Second*raceScale); !ok {
 		t.Fatal("ISO not unmounted")
 	}
 	// Give an early ClearISOBoot of the shutdown the time to run.
-	for end := time.Now().Add(100 * time.Millisecond); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+	for end := time.Now().Add(100 * time.Millisecond); time.Now().Before(end); uiSleep(2 * time.Millisecond) {
 		if _, cl := dev.ISOCalls(); cl != 0 {
 			break
 		}
 	}
-	h.bootGo <- struct{}{}
-	if cl := <-clearsAtBoot; cl != 0 {
+	h.releaseBoot(t)
+	if cl := take(t, clearsAtBoot); cl != 0 {
 		t.Fatalf("ClearISOBoot ran before NextBootFromISO (%d)", cl)
 	}
-	if !h.d.exitWork.wait(5 * time.Second) {
+	if !h.d.exitWork.wait(5 * time.Second * raceScale) {
 		t.Fatal("unmounting did not finish")
 	}
 	if n, cl := dev.ISOCalls(); n != 1 || cl != 1 {
@@ -922,18 +940,16 @@ func TestUnmountWhileSettingTheBootOptionClearsItAfterwards(t *testing.T) {
 	c := h.m.mount.c
 	h.tapItem(t, itemBoot)
 	h.tapItem(t, itemUnmount)
-	select {
-	case <-c.Done():
-	case <-time.After(5 * time.Second):
+	if _, ok := takeWithin(c.Done(), 5*time.Second*raceScale); !ok {
 		t.Fatal("ISO not unmounted")
 	}
-	for end := time.Now().Add(100 * time.Millisecond); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+	for end := time.Now().Add(100 * time.Millisecond); time.Now().Before(end); uiSleep(2 * time.Millisecond) {
 		if _, cl := dev.ISOCalls(); cl != 0 {
 			break
 		}
 	}
-	h.bootGo <- struct{}{}
-	if cl := <-clearsAtBoot; cl != 0 {
+	h.releaseBoot(t)
+	if cl := take(t, clearsAtBoot); cl != 0 {
 		t.Fatalf("ClearISOBoot ran before NextBootFromISO (%d)", cl)
 	}
 	h.wait(t, "unmounted")
@@ -1070,7 +1086,7 @@ func TestMediaFeaturesReadError(t *testing.T) {
 	h.m.pickISO = func(chosen func(string)) { chosen(writeISO(t, "alpine-standard.iso", 1<<20)) }
 	h.tapItem(t, itemISO)
 	h.wait(t, "settings")
-	if err := <-h.errs; !errors.Is(err, amt.ErrAccessDenied) || len(dev.IDERStarts()) != 0 || h.m.phase != mediaIdle {
+	if err := take(t, h.errs); !errors.Is(err, amt.ErrAccessDenied) || len(dev.IDERStarts()) != 0 || h.m.phase != mediaIdle {
 		t.Fatalf("err %v starts %v phase %d", err, dev.IDERStarts(), h.m.phase)
 	}
 }
@@ -1084,7 +1100,7 @@ func TestMediaBootMayBeSetKeepsTheMark(t *testing.T) {
 	dev.NextBootErr = &amt.BootMayBeSetError{Err: errors.New("boom"), ClearErr: errors.New("undo failed")}
 	h.tapBoot(t)
 	h.openMenu(t)
-	if err := <-h.errs; !errors.Is(err, amt.ErrBootMayBeSet) || !h.m.bootNext || !h.m.items.boot.Checked || h.m.items.boot.Disabled {
+	if err := take(t, h.errs); !errors.Is(err, amt.ErrBootMayBeSet) || !h.m.bootNext || !h.m.items.boot.Checked || h.m.items.boot.Disabled {
 		t.Fatalf("after the failed set: err %v bootNext %v checked %v", err, h.m.bootNext, h.m.items.boot.Checked)
 	}
 	h.tapItem(t, itemUnmount)

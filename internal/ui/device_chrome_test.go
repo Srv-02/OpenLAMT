@@ -50,7 +50,7 @@ func sameActions(a, b []amt.PowerAction) bool {
 // ISO a mounted ISO (none here; media_test.go).
 func TestPowerMenuFollowsPowerState(t *testing.T) {
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp}, true)
 	d := h.d
 	for _, states := range [][]power.PowerState{{5, 8, 2, 10, 11}, {2, 5, 8, 10, 11, 12}} {
 		graceful := slices.Contains(states, power.PowerOffSoftGraceful)
@@ -104,7 +104,7 @@ func TestPowerMenuFollowsPowerState(t *testing.T) {
 func TestPowerMenuReadsStateOnOpen(t *testing.T) {
 	englishUI(t)
 	dev := &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOffHard}}
-	h := newDevice(t, test.NewTempApp(t), dev, true)
+	h := newDevice(t, newTestApp(t), dev, true)
 	// Poller not started yet: the menu shows the last known state (off) while the read waits.
 	test.Tap(h.d.powerBtn)
 	if h.d.powerPopup == nil {
@@ -117,7 +117,7 @@ func TestPowerMenuReadsStateOnOpen(t *testing.T) {
 
 	// Another window with a running poller: opening the menu requests one read at once. (The
 	// first window's request is still pending; its poller never runs.)
-	h = newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOffHard}}, true)
+	h = newDevice(t, newTestApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOffHard}}, true)
 	h.show(t)
 	calls := h.dev.Calls()
 	test.Tap(h.d.powerBtn)
@@ -139,7 +139,7 @@ func TestPowerMenuReadsStateOnOpen(t *testing.T) {
 // only the action button runs it.
 func TestPowerConfirmDialog(t *testing.T) {
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	a.Settings().SetTheme(style.Theme{})
 	w := a.NewWindow("x")
 	w.Resize(fyne.NewSize(600, 400))
@@ -207,7 +207,7 @@ func TestPowerConfirmDialog(t *testing.T) {
 // The real confirmation path from the Power menu: the dialog opens and runs the action.
 func TestPowerMenuOpensConfirmDialog(t *testing.T) {
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOn}}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOn}}, true)
 	h.d.confirm = h.d.confirmDialog
 	h.show(t)
 	h.tapPower(t, amt.PowerReset)
@@ -229,7 +229,7 @@ func TestQualityMenuSavesPerFavorite(t *testing.T) {
 	store := &fakeLayouts{fav: &favorites.Favorite{Host: "device.example.com", Username: "admin"}}
 	h.d.layouts = store
 	saved := make(chan struct{}, 4)
-	h.d.onQualitySaved = func() { saved <- struct{}{} }
+	h.d.onQualitySaved = func() { hook(t, saved, struct{}{}) }
 
 	if h.d.quality.Disabled() || !h.d.qualityItems[kvm.QualityHigh].Checked || h.d.qualityItems[kvm.QualityLow].Checked {
 		t.Fatal("High must be the checked default")
@@ -283,14 +283,14 @@ func TestQualityMenuSavesPerFavorite(t *testing.T) {
 	store.setErr = errors.New("disk full")
 	h.d.setQuality(kvm.QualityLow)
 	recv(t, saved)
-	if err := <-h.errs; err == nil || err.Error() != "disk full" {
+	if err := take(t, h.errs); err == nil || err.Error() != "disk full" {
 		t.Fatalf("err %v", err)
 	}
 }
 
 func TestQualityReadFromFavoriteOnOpen(t *testing.T) {
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	for _, c := range []struct {
 		fav  *favorites.Favorite
 		want kvm.Quality
@@ -301,7 +301,7 @@ func TestQualityReadFromFavoriteOnOpen(t *testing.T) {
 	} {
 		h := newDevice(t, a, &session.Fake{FP: fp}, true)
 		loaded := make(chan struct{}, 1)
-		h.d.onQualityLoaded = func() { loaded <- struct{}{} }
+		h.d.onQualityLoaded = func() { hook(t, loaded, struct{}{}) }
 		h.d.layouts = &fakeLayouts{fav: c.fav}
 		h.d.loadQuality() // as Show does; without the poller, whose reads run beside it in tests
 		recv(t, loaded)
@@ -318,7 +318,7 @@ func TestQualityReadFromFavoriteOnOpen(t *testing.T) {
 	block := make(chan struct{})
 	h.d.layouts = &fakeLayouts{fav: &favorites.Favorite{Quality: favorites.QualityLow}, block: block}
 	loaded := make(chan struct{}, 1)
-	h.d.onQualityLoaded = func() { loaded <- struct{}{} }
+	h.d.onQualityLoaded = func() { hook(t, loaded, struct{}{}) }
 	h.d.loadQuality()
 	h.d.qualityChosen = true // as setQuality does; its own write would block on the fake as well
 	close(block)
@@ -338,7 +338,7 @@ func TestEmptyStateAndStatusBar(t *testing.T) {
 		t.Fatalf("empty %v %q %q", d.emptyState.Visible(), d.emptyBtn.Text, d.kvmLine.Text)
 	}
 	test.Tap(d.emptyBtn)
-	answer := <-h.asked
+	answer := take(t, h.asked)
 	if d.emptyBtn.Text != lang.L("Cancel") || d.kvmLine.Text != "Connecting KVM…" || !d.kvmOn() {
 		t.Fatalf("connecting: %q %q", d.emptyBtn.Text, d.kvmLine.Text)
 	}
@@ -354,7 +354,7 @@ func TestEmptyStateAndStatusBar(t *testing.T) {
 	}
 
 	test.Tap(d.emptyBtn) // Cancel while the consent dialog waits
-	<-h.asked
+	take(t, h.asked)
 	test.Tap(d.emptyBtn)
 	recv(t, h.changed)
 	if d.kvmClient != nil || d.emptyBtn.Text != "Connect KVM" || len(h.errs) != 0 {
@@ -419,7 +419,7 @@ func TestKVMLockedWhileOff(t *testing.T) {
 }
 
 func TestEllipsisText(t *testing.T) {
-	test.NewTempApp(t)
+	newTestApp(t)
 	l := newEllipsisText("A rather long device name", 13, "foreground", false)
 	l.shrink = true
 	full := l.natural()
@@ -440,7 +440,7 @@ func TestEllipsisText(t *testing.T) {
 // the Power button.
 func TestToolbarDotLeftOfNameAndNotOnPowerButton(t *testing.T) {
 	englishUI(t)
-	d := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOn}}, true).d
+	d := newDevice(t, newTestApp(t), &session.Fake{FP: fp, St: amt.Status{PowerState: models.PowerStateOn}}, true).d
 	d.win.Resize(fyne.NewSize(1120, 732))
 	d.apply(amt.Status{PowerState: models.PowerStateOn}, nil)
 	if d.powerBtn.Dot() != widgets.DotNone {

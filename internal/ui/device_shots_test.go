@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/test"
 	models "github.com/device-management-toolkit/go-wsman-messages/v2/pkg/wsman/cim/models"
 
 	"github.com/Srv-02/openlamt/internal/amt"
@@ -42,7 +41,7 @@ func TestDeviceShots(t *testing.T) {
 
 	// KVM disconnected, Power menu open.
 	englishUI(t)
-	h := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, St: on}, true)
+	h := newDevice(t, newTestApp(t), &session.Fake{FP: fp, St: on}, true)
 	h.d.win.SetPadded(false)
 	scaleWindow(h.d.win)
 	h.d.win.Resize(size)
@@ -58,7 +57,7 @@ func TestDeviceShots(t *testing.T) {
 	shot("session-confirm-power-off.png", h.d.win)
 
 	// No TLS, failed status read.
-	h2 := newDevice(t, test.NewTempApp(t), &session.Fake{FP: fp, St: on}, false)
+	h2 := newDevice(t, newTestApp(t), &session.Fake{FP: fp, St: on}, false)
 	h2.d.win.SetPadded(false)
 	scaleWindow(h2.d.win)
 	h2.d.win.Resize(size)

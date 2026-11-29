@@ -44,6 +44,7 @@ func TestScanConfigShots(t *testing.T) {
 	test.Tap(overlayPrimary(t, h.s.win, "Export…"))
 	shot("config-export.png", h.s.win)
 	test.Tap(overlayButton(t, h.s.win, "Export…"))
+	uiDrain() // the inline run posts its result with fyne.Do (#203)
 	shot("config-exported.png", h.s.win)
 	test.Tap(overlayButton(t, h.s.win, "OK"))
 	h.madeFile(t, incoming(t))

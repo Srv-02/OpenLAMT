@@ -241,6 +241,7 @@ func TestUpdateCoffeeWaitsWhileTheUpdateWaits(t *testing.T) {
 func checkNowResult(h *startHarness) []updateCheckResult {
 	var got []updateCheckResult
 	h.s.checkUpdateNow(func(r updateCheckResult) { got = append(got, r) })
+	uiDrain() // the inline async posts its result with fyne.Do (#203)
 	return got
 }
 
@@ -355,6 +356,7 @@ func TestSettingsCheckNowRow(t *testing.T) {
 		t.Fatalf("button %q disabled %v", btn.Text, btn.Disabled())
 	}
 	pending()
+	uiDrain()
 	top := s.win.Canvas().Overlays().Top()
 	if btn.Disabled() || btn.Text != "Check Now" || !hasTextPrefix(top, "You are using the latest version (0.1.0).") {
 		t.Fatalf("after the answer: button %q disabled %v", btn.Text, btn.Disabled())
@@ -363,6 +365,7 @@ func TestSettingsCheckNowRow(t *testing.T) {
 	g.status = 500
 	test.Tap(btn)
 	pending()
+	uiDrain()
 	if !hasTextPrefix(s.win.Canvas().Overlays().Top(), "Could not check for updates") {
 		t.Fatal("error missing in the row")
 	}
@@ -370,6 +373,7 @@ func TestSettingsCheckNowRow(t *testing.T) {
 	g.status, g.rel.Tag = 200, "v0.2.0"
 	test.Tap(btn)
 	pending()
+	uiDrain()
 	if !strings.Contains(overlayTexts(s.win), "OpenLAMT 0.2.0 is available") {
 		t.Fatal("update dialog missing")
 	}

@@ -53,7 +53,7 @@ func TestImageRectAndMappingAtEveryScale(t *testing.T) {
 func TestViewPointerAtFixedScale(t *testing.T) {
 	h := newView(t)
 	c, srv := startKVM(t)
-	h.v.attach(c, func(err error) { h.ended <- err })
+	h.v.attach(c, func(err error) { hook(h.t, h.ended, err) })
 	recv(t, h.frames)
 	h.v.setScale(2)
 	if got := h.v.MinSize(); got != fyne.NewSize(256, 128) {
@@ -76,7 +76,7 @@ func TestViewPointerAtFixedScale(t *testing.T) {
 func TestReverseMouseWheel(t *testing.T) {
 	h := newView(t)
 	c, srv := startKVM(t)
-	h.v.attach(c, func(err error) { h.ended <- err })
+	h.v.attach(c, func(err error) { hook(h.t, h.ended, err) })
 	recv(t, h.frames)
 	h.w.Canvas().Focus(h.v)
 	h.v.reverseWheel = true

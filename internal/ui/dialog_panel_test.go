@@ -41,7 +41,7 @@ func texts(bs []*escButton) string {
 func panelHarness(t *testing.T) (fyne.Window, fyne.Canvas) {
 	t.Helper()
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	a.Settings().SetTheme(style.Theme{})
 	w := a.NewWindow("x")
 	w.Resize(fyne.NewSize(900, 600))

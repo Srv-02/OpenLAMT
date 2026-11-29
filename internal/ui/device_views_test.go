@@ -21,9 +21,9 @@ func tapKVM(d *DeviceWindow) { d.viewSwitch.Tap(viewKVM) }
 
 // viewsOnly keeps the work that the Console view and the Manage sidebar start in the background
 // out of tests of the views alone: no console connect (console_test.go tests it) and no results
-// or clock of device management (device_manage_test.go). That work runs on its own goroutines,
-// where the test driver runs fyne.Do inline, so it would lay out the SOL question or the
-// hardware page while the test goroutine goes on with the window. Fyne keeps the theme of every
+// or clock of device management (device_manage_test.go). That work runs on its own goroutines;
+// its fyne.Do callbacks run on the test goroutine inside the wait helpers, so they would lay out the SOL question or the
+// hardware page in the middle of a wait while the test goes on with the window. Fyne keeps the theme of every
 // ThemeOverride layout in one global stack, so two layouts at once can read a nil theme and
 // panic; the full screen content holds ThemeOverrides since it shows both stages.
 func viewsOnly(d *DeviceWindow) {
@@ -37,7 +37,7 @@ func viewsOnly(d *DeviceWindow) {
 func newOnDevice(t *testing.T) *DeviceWindow {
 	t.Helper()
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	dev := &session.Fake{St: amt.Status{PowerState: models.PowerStateOn, AMTVersion: "16.1.25", ControlMode: amt.ControlModeAdmin}, FP: fp}
 	return newDevice(t, a, dev, true).d
 }
@@ -293,7 +293,7 @@ func TestConsoleStageIsDark(t *testing.T) {
 // the old KVM button), but the view still switches.
 func TestViewSwitchLockedWhileOff(t *testing.T) {
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	dev := &session.Fake{St: amt.Status{PowerState: models.PowerStateOffSoft}, FP: fp}
 	d := newDevice(t, a, dev, true).d
 	if d.kvmToggleEnabled() {

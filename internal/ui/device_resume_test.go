@@ -41,7 +41,7 @@ func (h *kvmHarness) readNow(t *testing.T) {
 // connect again: calls OpenKVM calls in total, no session.
 func (h *kvmHarness) noResume(t *testing.T, calls int) {
 	t.Helper()
-	time.Sleep(3 * kvmResumeWait)
+	uiSleep(3 * kvmResumeWait)
 	h.readNow(t)
 	if q := h.dev.Qualities(); len(q) != calls || h.d.kvmClient != nil || h.d.kvmBusy {
 		t.Fatalf("OpenKVM calls %d, want %d; client %v busy %v", len(q), calls, h.d.kvmClient, h.d.kvmBusy)
@@ -151,13 +151,15 @@ func TestManualKVMChoiceEndsResume(t *testing.T) {
 	h.noResume(t, 1)
 
 	h.connect(t, false)
-	dev.SetStatus(statusOff)
-	h.d.execute(amt.PowerOff)
+	h.d.execute(amt.PowerOff) // the fake still reads as on: a device takes a moment to go off
 	recv(t, h.actionDone)
 	recv(t, h.changed)
 	h.loopsDone(t)
-	h.connect(t, false) // the user connects while the device is off (the fake accepts) ...
+	h.readNow(t)        // the read that follows the action has arrived, whatever the scheduler does
+	h.connect(t, false) // the user connects while the resume is pending ...
 	h.disconnect(t)     // ... and disconnects again
+	dev.SetStatus(statusOff)
+	h.readNow(t) // read as off: a pending resume would now be free to run at the next "on"
 	dev.SetStatus(statusOn)
 	h.d.execute(amt.PowerOn)
 	recv(t, h.actionDone)
@@ -178,7 +180,7 @@ func TestFailedPowerActionResumesKVMAtOnce(t *testing.T) {
 	if h.d.kvmClient == nil || len(dev.Qualities()) != 2 {
 		t.Fatalf("not resumed: client %v calls %d", h.d.kvmClient, len(dev.Qualities()))
 	}
-	if err := <-h.errs; err == nil || len(h.errs) != 0 {
+	if err := take(t, h.errs); err == nil || len(h.errs) != 0 {
 		t.Fatalf("errors: %v and %d more", err, len(h.errs))
 	}
 	h.disconnect(t)

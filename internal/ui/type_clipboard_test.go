@@ -101,7 +101,7 @@ func newClipDevice(t *testing.T, clip string, fav *favorites.Favorite) *clipHarn
 	h.d.detectLayout = func() typing.Layout { return typing.LayoutDE }
 	h.d.layouts = h.layouts
 	h.d.typeDelay = 0
-	h.d.onTypeDone = func() { h.done <- struct{}{} }
+	h.d.onTypeDone = func() { hook(t, h.done, struct{}{}) }
 	h.connect(t, true)
 	return h
 }
@@ -189,7 +189,7 @@ func TestTypeClipboardRefusesWithoutShowingTheText(t *testing.T) {
 	for _, c := range cases {
 		h := newClipDevice(t, c.clip, nil)
 		h.run(t)
-		err := <-h.errs
+		err := take(t, h.errs)
 		if describe(err) != c.want {
 			t.Fatalf("%q: %q", c.clip, describe(err))
 		}
@@ -251,7 +251,7 @@ func TestTypeClipboardUsesGlobalSetting(t *testing.T) {
 	h.d.settings.SetTypeLayout(typing.LayoutUS)
 	h.run(t)
 	if len(h.errs) != 0 {
-		t.Fatalf("err %v", describe(<-h.errs))
+		t.Fatalf("err %v", describe(take(t, h.errs)))
 	}
 	// US types '<' as Shift+Comma: Shift down, Comma down, Comma up, Shift up. The test server
 	// records asynchronously, so wait for all four before DE runs (issue #118).
@@ -269,7 +269,7 @@ func TestTypeClipboardStoreErrorIsReportedButDoesNotBlock(t *testing.T) {
 	h := newClipDevice(t, "ab", nil)
 	h.layouts.findErr = errors.New("read failed")
 	h.run(t)
-	if err := <-h.errs; err.Error() != "read failed" {
+	if err := take(t, h.errs); err.Error() != "read failed" {
 		t.Fatalf("err %v", err)
 	}
 	waitInput(t, h.srv, 4)
@@ -316,7 +316,7 @@ func TestTypeClipboardStopWhilePendingSendsNothing(t *testing.T) {
 	test.Tap(h.d.barClip) // stop
 	h.idle(t)
 	close(h.layouts.block)
-	time.Sleep(50 * time.Millisecond)
+	uiSleep(50 * time.Millisecond)
 	if n := len(inputMessages(h.srv)); n != 0 {
 		t.Fatalf("%d key messages", n)
 	}
@@ -397,36 +397,28 @@ func TestTypeClipboardDropsLiveKeysWhileRunning(t *testing.T) {
 	h.d.view.KeyDown(&fyne.KeyEvent{Physical: fyne.HardwareKey{ScanCode: 30}})
 	h.d.closeTyping()
 	close(h.layouts.block)
-	time.Sleep(50 * time.Millisecond)
+	uiSleep(50 * time.Millisecond)
 	if n := len(inputMessages(h.srv)); n != 0 {
 		t.Fatalf("%d key messages", n)
 	}
 }
 
 // Disconnecting while characters are typed closes the session only after the sender goroutine
-// has left typing.Type, so its last key-up is not sent into a closed socket.
+// has left typing.Type, so its last key-up is not sent into a closed socket. The sender is held
+// inside typing.Type by the pause that a dead key (not cancellable) puts between its two
+// strokes: progress callbacks only post to the callback queue and cannot hold the sender.
 func TestTypeClipboardDisconnectWaitsForSenderBeforeClosing(t *testing.T) {
-	h := newClipDevice(t, strings.Repeat("A", 300), &favorites.Favorite{Layout: "us"})
-	h.d.typeDelay = time.Millisecond
-	inHook, release := make(chan struct{}), make(chan struct{})
-	h.d.onTypeProgress = func(done, _ int) {
-		if done == 4 {
-			close(inHook)
-			<-release // the sender goroutine is still inside typing.Type
-		}
-	}
+	h := newClipDevice(t, "^", nil)
+	h.d.typeDelay = 1500 * time.Millisecond
 	test.Tap(h.d.clipBtn)
-	recv(t, inHook)
+	waitInput(t, h.srv, 2) // the dead key is out; the sender sleeps before the Space
 	h.d.disconnectKVM()
-	select {
-	case <-h.changed:
+	if _, ok := takeWithin(h.changed, 300*time.Millisecond); ok {
 		t.Fatal("session closed while the sender goroutine was still typing")
-	case <-time.After(300 * time.Millisecond):
 	}
-	close(release)
 	recv(t, h.done)
 	recv(t, h.changed) // kvmEnded
-	for _, sym := range []uint32{typing.KeyShiftL, 'A'} {
+	for _, sym := range []uint32{'`', typing.KeySpace} {
 		if d, u := h.count(sym, true), h.count(sym, false); d != u || d == 0 {
 			t.Fatalf("keysym %#x: %d down, %d up", sym, d, u)
 		}
@@ -453,7 +445,7 @@ func TestTypeClipboardStopKeepsStateUntilSenderLeft(t *testing.T) {
 	}
 	h.idle(t)
 	if len(h.errs) != 0 {
-		t.Fatalf("error after stop: %v", describe(<-h.errs))
+		t.Fatalf("error after stop: %v", describe(take(t, h.errs)))
 	}
 }
 
@@ -464,7 +456,7 @@ func TestTypeClipboardSendErrorHidesCharacter(t *testing.T) {
 	test.Tap(h.d.clipBtn)
 	job := h.d.typing
 	job.finish(errors.New("typing: key down 0x73: broken pipe")) // as the sender reports a failed write
-	err := <-h.errs
+	err := take(t, h.errs)
 	var plain *plainError
 	if strings.Contains(err.Error(), "0x73") || !strings.Contains(describe(err), "interrupted") || !errors.As(err, &plain) {
 		t.Fatalf("%q / %q", err.Error(), describe(err))

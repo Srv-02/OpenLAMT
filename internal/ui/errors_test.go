@@ -146,7 +146,7 @@ func TestDescribeRealRefusedDial(t *testing.T) {
 // "Copied"; an error whose text is already the message has no details button.
 func TestErrorDialogCopyDetails(t *testing.T) {
 	englishUI(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	w := a.NewWindow("test")
 	w.Resize(fyne.NewSize(600, 400))
 	err := fmt.Errorf("power on: %w", errors.New("dial tcp: connection refused"))

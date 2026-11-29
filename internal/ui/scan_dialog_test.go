@@ -90,13 +90,14 @@ func fakeDevices(t *testing.T) *scan.Scanner {
 // scanHarness opens the dialog and waits for a run to end.
 type scanHarness struct {
 	*startHarness
+	t        *testing.T
 	sd       *scanDialog
 	finished chan struct{}
 }
 
 func newScanHarness(t *testing.T, scanner *scan.Scanner) *scanHarness {
 	t.Helper()
-	h := &scanHarness{startHarness: newStart(t), finished: make(chan struct{}, 4)}
+	h := &scanHarness{t: t, startHarness: newStart(t), finished: make(chan struct{}, 4)}
 	prevScanner, prevNet := newScanner, localNetwork
 	newScanner = func() *scan.Scanner { return scanner }
 	localNetwork = func() (string, bool) { return "192.0.2.0/24", true }
@@ -106,16 +107,14 @@ func newScanHarness(t *testing.T, scanner *scan.Scanner) *scanHarness {
 
 func (h *scanHarness) open() {
 	h.sd = showScanDialog(h.s.win, h.s.mgr, h.s.showImported)
-	h.sd.onFinished = func() { h.finished <- struct{}{} }
+	h.sd.onFinished = func() { hook(h.t, h.finished, struct{}{}) }
 }
 
 func (h *scanHarness) scan(t *testing.T, input string) {
 	t.Helper()
 	h.sd.entry.SetText(input)
 	test.Tap(h.sd.goBtn)
-	select {
-	case <-h.finished:
-	case <-time.After(15 * time.Second):
+	if _, ok := takeWithin(h.finished, 15*time.Second*raceScale); !ok {
 		t.Fatal("the scan did not end")
 	}
 }
@@ -283,9 +282,7 @@ func TestScanDialogCloseStopsTheScan(t *testing.T) {
 	h.sd.entry.SetText("127.0.2.1-127.0.2.200")
 	test.Tap(h.sd.goBtn)
 	h.sd.d.Close()
-	select {
-	case <-h.finished:
-	case <-time.After(15 * time.Second):
+	if _, ok := takeWithin(h.finished, 15*time.Second*raceScale); !ok {
 		t.Fatal("the scan kept running after the dialog closed")
 	}
 	if strings.Contains(h.sd.status(), "Scanning") {

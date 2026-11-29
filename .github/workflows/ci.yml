@@ -61,8 +61,8 @@ jobs:
         run: go test ./...
 
   race:
-    # The race detector needs about 4 GB for internal/ui (OOM locally), so that package stays out.
-    name: test -race (ubuntu-latest, without internal/ui)
+    # internal/ui has its own job (race-ui): it takes most of the time and about 4 GB.
+    name: test -race (ubuntu-latest, all but internal/ui)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -77,3 +77,25 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 install -y libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev
       - name: go test -race
         run: go test -race $(go list ./cmd/... ./internal/... | grep -v '/internal/ui\($\|/\)')
+
+  race-ui:
+    # The UI tests run their fyne.Do callbacks on the test goroutine (internal/ui/uiqueue_test.go),
+    # as the main thread does in the app, so a report here is a real ordering bug (issue #203).
+    # -p 1: the race detector needs about 4 GB for internal/ui.
+    name: test -race (ubuntu-latest, internal/ui)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install Fyne dependencies
+        timeout-minutes: 5
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev
+      - name: go test -race ./internal/ui/...
+        # 20 minutes for the tests leave room for apt and the race build inside the job's 30:
+        # a hang then ends with Go's goroutine dump, not with a killed job.
+        run: go test -race -p 1 -timeout 20m ./internal/ui/...

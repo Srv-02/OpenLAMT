@@ -29,7 +29,7 @@ func TestPowerAndBootRefusedWhileAnotherActionRuns(t *testing.T) {
 			if len(h.errs) != 1 || len(h.asked) != 0 || len(h.dev.Powered()) != 0 || len(h.dev.BootFake().Boots()) != 0 {
 				t.Fatalf("errors %d asked %d powered %v boots %v", len(h.errs), len(h.asked), h.dev.Powered(), h.dev.BootFake().Boots())
 			}
-			if err := <-h.errs; describe(err) != "Wait until the running power action ends, then try again." {
+			if err := take(t, h.errs); describe(err) != "Wait until the running power action ends, then try again." {
 				t.Fatalf("message %q", describe(err))
 			}
 			if !h.d.powerBusy {
@@ -59,7 +59,7 @@ func TestBootOptionsAcceptedDuringEraseIsRefused(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	o := amt.EraseOptions{Platform: true, Actions: amt.EraseSSDs}
-	h.d.startErase(o, c, func(err error) { done <- err })
+	h.d.startErase(o, c, func(err error) { hook(t, done, err) })
 	answer := recvAnswer(t, h.asked)
 	test.Tap(b.action)
 	if len(h.errs) != 1 || len(h.asked) != 0 {
@@ -67,7 +67,7 @@ func TestBootOptionsAcceptedDuringEraseIsRefused(t *testing.T) {
 	}
 	answer("123456", true)
 	h.finished(t)
-	if err := <-done; err != nil {
+	if err := take(t, done); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.dev.BootFake().Erases(); len(got) != 1 || len(h.dev.BootFake().Boots()) != 0 || h.dev.BootConsents() != 1 {

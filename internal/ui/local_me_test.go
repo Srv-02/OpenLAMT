@@ -35,7 +35,7 @@ func newLocalStart(t *testing.T, found bool) *StartWindow {
 	t.Helper()
 	englishUI(t)
 	fakeHostname(t, fakeHost, nil)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	a.Settings().SetTheme(style.Theme{}) // the empty card uses the app's sizes
 	keys := keychain.NewMemory()
 	mgr := favorites.NewManager(favorites.NewStore(filepath.Join(t.TempDir(), "favorites.json")), keys)

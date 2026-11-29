@@ -35,7 +35,7 @@ func newManageHarness(t *testing.T, dev *session.Fake) *manageHarness {
 // newManageHarnessTLS is newManageHarness with a session that does or does not use TLS.
 func newManageHarnessTLS(t *testing.T, dev *session.Fake, useTLS bool) *manageHarness {
 	t.Helper()
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	a.Settings().SetTheme(style.Theme{})
 	cfg := amt.Config{Host: "device.example.com", Username: "admin", UseTLS: useTLS, Fingerprint: dev.FP}
 	s, _, err := session.Open(context.Background(), cfg, nil, session.ConnectFake(dev))
@@ -57,12 +57,11 @@ func newManageHarnessTLS(t *testing.T, dev *session.Fake, useTLS bool) *manageHa
 // wait applies the next read result on the test goroutine.
 func (h *manageHarness) wait(t *testing.T) {
 	t.Helper()
-	select {
-	case f := <-h.loaded:
-		f()
-	case <-time.After(2 * time.Second):
+	f, ok := takeWithin(h.loaded, uiTimeout)
+	if !ok {
 		t.Fatal("no read result")
 	}
+	f()
 }
 
 func exampleEvents() []amt.EventLogEntry {
@@ -332,7 +331,7 @@ func TestManageCloseDropsLateResultsAndClosesWindow(t *testing.T) {
 	gate := make(chan struct{})
 	reading := make(chan struct{}, 1)
 	h.m.hw.read = func() (amt.HardwareInfo, error) {
-		reading <- struct{}{}
+		signal(reading)
 		<-gate
 		return exampleHW(), nil
 	}

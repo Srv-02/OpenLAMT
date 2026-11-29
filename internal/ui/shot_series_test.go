@@ -254,7 +254,7 @@ func seriesDevice(t *testing.T, dir string, apply func(fyne.App)) {
 	englishUI(t)
 	on := amt.Status{PowerState: models.PowerStateOn, AMTVersion: "16.1.25", ControlMode: amt.ControlModeAdmin}
 	size := fyne.NewSize(1120, 732)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	h := newDevice(t, a, &session.Fake{FP: fp, St: on}, true)
 	apply(a)
 	h.d.win.SetPadded(false)
@@ -284,7 +284,7 @@ func seriesDevice(t *testing.T, dir string, apply func(fyne.App)) {
 	windowShot(t, dir, "dialog-power-shutdown", h.d.win)
 	closeOverlays(h.d.win)
 
-	a2 := test.NewTempApp(t)
+	a2 := newTestApp(t)
 	h2 := newDevice(t, a2, &session.Fake{FP: fp, St: on}, false)
 	apply(a2)
 	h2.d.win.SetPadded(false)

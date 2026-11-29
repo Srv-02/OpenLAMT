@@ -21,7 +21,7 @@ func TestSidebarKeepsItsWidthWithLongHost(t *testing.T) {
 }
 
 func TestManagerButton(t *testing.T) {
-	test.NewTempApp(t)
+	newTestApp(t)
 	n := 0
 	b := newManagerIconButton(icons.Edit, func() { n++ })
 	if s := b.MinSize(); s.Width != style.IconButtonWidth || s.Height != style.IconButtonHeight {

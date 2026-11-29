@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 
 	"github.com/Srv-02/openlamt/internal/favorites"
@@ -16,7 +15,7 @@ import (
 )
 
 func TestSettingsDefaultAndRoundTrip(t *testing.T) {
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	s := NewSettings(a.Preferences())
 	if s.PollInterval() != 10*time.Second {
 		t.Fatalf("default %v", s.PollInterval())
@@ -39,7 +38,7 @@ func TestSettingsDefaultAndRoundTrip(t *testing.T) {
 }
 
 func TestTypeLayoutSetting(t *testing.T) {
-	s := NewSettings(test.NewTempApp(t).Preferences())
+	s := NewSettings(newTestApp(t).Preferences())
 	if s.TypeLayout() != "" {
 		t.Fatal("default must be empty (system language)")
 	}
@@ -54,7 +53,7 @@ func TestTypeLayoutSetting(t *testing.T) {
 }
 
 func TestKVMIdleTimeoutSetting(t *testing.T) {
-	s := NewSettings(test.NewTempApp(t).Preferences())
+	s := NewSettings(newTestApp(t).Preferences())
 	if s.KVMIdleTimeout() != DefaultKVMIdleTimeout {
 		t.Fatalf("default %v", s.KVMIdleTimeout())
 	}
@@ -69,7 +68,7 @@ func TestKVMIdleTimeoutSetting(t *testing.T) {
 }
 
 func TestKVMAutoConnectSetting(t *testing.T) {
-	s := NewSettings(test.NewTempApp(t).Preferences())
+	s := NewSettings(newTestApp(t).Preferences())
 	if s.KVMAutoConnect() {
 		t.Fatal("default must be off")
 	}
@@ -91,7 +90,7 @@ func TestKVMAutoConnectSetting(t *testing.T) {
 
 func TestSettingsFormStoresKVMAutoConnect(t *testing.T) {
 	englishUI(t)
-	s := NewSettings(test.NewTempApp(t).Preferences())
+	s := NewSettings(newTestApp(t).Preferences())
 	f := newSettingsForm(&s)
 	if f.autoKVM.Checked() {
 		t.Fatal("form must start off")
@@ -106,7 +105,7 @@ func TestSettingsFormStoresKVMAutoConnect(t *testing.T) {
 }
 
 func TestKVMQualitySetting(t *testing.T) {
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	s := NewSettings(a.Preferences())
 	if s.KVMQuality() != kvm.QualityHigh {
 		t.Fatalf("default %v", s.KVMQuality())
@@ -131,7 +130,7 @@ func TestKVMQualitySetting(t *testing.T) {
 }
 
 func TestLanguageSetting(t *testing.T) {
-	s := NewSettings(test.NewTempApp(t).Preferences())
+	s := NewSettings(newTestApp(t).Preferences())
 	if s.Language() != i18n.System {
 		t.Fatalf("default %q, want System", s.Language())
 	}
@@ -149,7 +148,7 @@ func TestLanguageSetting(t *testing.T) {
 
 // The dialog shows the stored language and Save stores the choice.
 func TestSettingsFormLanguage(t *testing.T) {
-	s := NewSettings(test.NewTempApp(t).Preferences())
+	s := NewSettings(newTestApp(t).Preferences())
 	f := newSettingsForm(&s)
 	if f.language.Selected != "System" {
 		t.Fatalf("default shown %q", f.language.Selected)
@@ -171,7 +170,7 @@ func TestSettingsFormLanguage(t *testing.T) {
 }
 
 func TestAppearanceSetting(t *testing.T) {
-	s := NewSettings(test.NewTempApp(t).Preferences())
+	s := NewSettings(newTestApp(t).Preferences())
 	if s.Appearance() != AppearanceSystem {
 		t.Fatalf("default %q, want System", s.Appearance())
 	}
@@ -204,7 +203,7 @@ func TestAppearanceSetting(t *testing.T) {
 // The dialog shows the stored appearance and Save stores the choice.
 func TestSettingsFormAppearance(t *testing.T) {
 	englishUI(t)
-	s := NewSettings(test.NewTempApp(t).Preferences())
+	s := NewSettings(newTestApp(t).Preferences())
 	f := newSettingsForm(&s)
 	if f.appearance.Selected != "System" || len(f.appearance.Options) != 3 {
 		t.Fatalf("default shown %q of %v", f.appearance.Selected, f.appearance.Options)
@@ -221,7 +220,7 @@ func TestSettingsFormAppearance(t *testing.T) {
 // "Don’t show again" of the hint "Mount a folder" is stored and ResetHiddenMessages, the
 // button "Reset Warnings", shows every hidden message again.
 func TestHiddenMessagesReset(t *testing.T) {
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	s := NewSettings(a.Preferences())
 	if s.HideFolderMountHint() || s.HiddenMessages() {
 		t.Fatal("a message is hidden by default")

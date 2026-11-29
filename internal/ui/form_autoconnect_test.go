@@ -91,7 +91,7 @@ func TestFormQualityChangeReconnectsRunningSession(t *testing.T) {
 	dev := &session.Fake{FP: fp, KVMAddr: srv.Addr, KVMUser: "admin", KVMPassword: "pw"}
 	d := openFakeDevice(t, h, "device.example.com", dev)
 	changed := make(chan struct{}, 16)
-	d.onKVMChanged = func() { changed <- struct{}{} }
+	d.onKVMChanged = func() { hook(t, changed, struct{}{}) }
 	d.wake = nil
 	d.connectKVM(false)
 	recv(t, changed)

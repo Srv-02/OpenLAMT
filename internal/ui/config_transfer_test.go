@@ -100,6 +100,7 @@ func TestExportWritesFileWithoutPasswordsAndShowsResult(t *testing.T) {
 		}
 	}
 	test.Tap(overlayButton(t, h.s.win, "Export…"))
+	uiDrain() // the inline run posts its result with fyne.Do (#203)
 
 	b, err := os.ReadFile(h.save)
 	if err != nil {
@@ -131,6 +132,7 @@ func TestExportWithoutPinsAndOnlyFavorites(t *testing.T) {
 	test.Tap(findCheck(t, h.top(), "Pinned certificate fingerprints"))
 	test.Tap(findCheck(t, h.top(), "Settings"))
 	test.Tap(overlayButton(t, h.s.win, "Export…"))
+	uiDrain() // the inline run posts its result with fyne.Do (#203)
 	b, _ := os.ReadFile(h.save)
 	if strings.Contains(string(b), "fingerprint") || strings.Contains(string(b), `"settings"`) || !strings.Contains(string(b), "lab.example.com") {
 		t.Errorf("file:\n%s", b)
@@ -155,6 +157,7 @@ func TestExportNeedsAChoiceAndCancelWritesNothing(t *testing.T) {
 	test.Tap(findCheck(t, h.top(), "Settings"))
 	h.save = "" // the user cancels the save dialog
 	test.Tap(overlayButton(t, h.s.win, "Export…"))
+	uiDrain() // the inline run posts its result with fyne.Do (#203)
 	if _, err := os.Stat(filepath.Join(h.dir, "out.json")); err == nil {
 		t.Error("a file was written although the save dialog was cancelled")
 	}
@@ -202,6 +205,7 @@ func TestImportMergesFavoritesAndSelectsTheFirstNew(t *testing.T) {
 		t.Error("settings are applied by default")
 	}
 	test.Tap(overlayButton(t, h.s.win, "Import"))
+	uiDrain() // the inline run posts its result with fyne.Do (#203)
 
 	list, _ := h.s.mgr.List()
 	if len(list) != 4 || list[0].Name != "Lab" || list[2].Host != "nas.example.com" || !list[2].UseTLS || list[3].Host != "192.0.2.77" {
@@ -231,6 +235,7 @@ func TestImportAppliesSettingsOnRequestAndTheFormFollows(t *testing.T) {
 	test.Tap(overlayPrimary(t, h.s.win, "Import…"))
 	test.Tap(findCheck(t, h.top(), "Also apply settings"))
 	test.Tap(overlayButton(t, h.s.win, "Import"))
+	uiDrain() // the inline run posts its result with fyne.Do (#203)
 
 	s := h.s.settings
 	if s.PollInterval() != 45*time.Second || s.Appearance() != AppearanceLight {
@@ -357,6 +362,7 @@ func TestImportKeepsTrustedPinAndSaysSo(t *testing.T) {
 	h.openSettings(t)
 	test.Tap(overlayPrimary(t, h.s.win, "Import…"))
 	test.Tap(overlayButton(t, h.s.win, "Import"))
+	uiDrain() // the inline run posts its result with fyne.Do (#203)
 	if fp, _ := h.keys.GetFingerprint("nas.example.com", "admin"); fp != pinOne {
 		t.Errorf("the trusted pin was replaced by %q", fp)
 	}

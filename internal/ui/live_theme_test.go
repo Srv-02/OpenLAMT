@@ -217,7 +217,7 @@ func TestLiveVariantSwitchSamples(t *testing.T) {
 // every settings change from what Fyne reports (the test app always reports variant 2, which is dark).
 func TestFollowThemeReadsTheAppVariant(t *testing.T) {
 	restoreDarkVariant(t)
-	a := test.NewTempApp(t)
+	a := newTestApp(t)
 	style.SetVariant(theme.VariantLight)
 	FollowTheme(a)
 	if style.IsLight() {
@@ -246,7 +246,7 @@ func TestFollowThemeAppearance(t *testing.T) {
 		{AppearanceDark, theme.VariantDark, theme.VariantDark},
 	} {
 		restoreDarkVariant(t)
-		base := test.NewTempApp(t)
+		base := newTestApp(t)
 		NewSettings(base.Preferences()).SetAppearance(c.appearance)
 		a := variantApp{base, c.system}
 		FollowTheme(a)

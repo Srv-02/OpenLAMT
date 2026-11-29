@@ -50,69 +50,101 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	englishUI(t)
-	test.NewTempApp(t)
+	newTestApp(t)
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 	h := &harness{keys: keychain.NewMemory(), dev: &session.Fake{FP: fp, St: amt.Status{AMTVersion: "16.1.25"}},
 		opened: make(chan opened, 4), errs: make(chan error, 8), asked: make(chan askArgs, 4), trusted: make(chan string, 4),
 		done: make(chan string, 8), trustAnswer: true}
 	h.mgr = favorites.NewManager(favorites.NewStore(filepath.Join(t.TempDir(), "favorites.json")), h.keys)
 	h.c = newConnector(win, h.mgr, h.keys, session.ConnectFake(h.dev))
-	h.c.onOpened = func(s *session.Session, st amt.Status, name string) { h.opened <- opened{s, st, name} }
-	h.c.onError = func(err error) { h.errs <- err }
-	h.c.onDone = func(host, _ string) { h.done <- host }
+	h.c.onOpened = func(s *session.Session, st amt.Status, name string) { hook(t, h.opened, opened{s, st, name}) }
+	h.c.onError = func(err error) { hook(t, h.errs, err) }
+	h.c.onDone = func(host, _ string) { hook(t, h.done, host) }
 	h.c.askPassword = func(host, user string, offerSave bool, answer func(string, bool, bool)) {
-		h.asked <- askArgs{host, user, offerSave}
+		hook(t, h.asked, askArgs{host, user, offerSave})
 		if h.passwordAnswer != nil {
 			answer(h.passwordAnswer())
 		}
 	}
-	h.c.askTrust = func(_, got string, _ bool, answer func(bool)) { h.trusted <- got; answer(h.trustAnswer) }
+	h.c.askTrust = func(_, got string, _ bool, answer func(bool)) { hook(t, h.trusted, got); answer(h.trustAnswer) }
 	return h
 }
 
 func (h *harness) waitOpened(t *testing.T) opened {
 	t.Helper()
-	select {
-	case o := <-h.opened:
-		return o
-	case err := <-h.errs:
-		t.Fatalf("error instead of session: %v", err)
-	case <-time.After(2 * time.Second):
+	var o opened
+	var err error
+	if !uiWait(uiTimeout, func() bool {
+		select {
+		case o = <-h.opened:
+			return true
+		case err = <-h.errs:
+			return true
+		default:
+			return false
+		}
+	}) {
 		t.Fatal("no session opened")
 	}
-	return opened{}
+	if err != nil {
+		t.Fatalf("error instead of session: %v", err)
+	}
+	return o
 }
 
 func (h *harness) waitError(t *testing.T) error {
 	t.Helper()
-	select {
-	case err := <-h.errs:
-		return err
-	case o := <-h.opened:
-		t.Fatalf("session %q instead of error", o.name)
-	case <-time.After(2 * time.Second):
+	var o opened
+	var err error
+	var gotSession bool
+	if !uiWait(uiTimeout, func() bool {
+		select {
+		case err = <-h.errs:
+			return true
+		case o = <-h.opened:
+			gotSession = true
+			return true
+		default:
+			return false
+		}
+	}) {
 		t.Fatal("no error")
 	}
-	return nil
+	if gotSession {
+		t.Fatalf("session %q instead of error", o.name)
+	}
+	return err
 }
 
 func (h *harness) waitDone(t *testing.T) {
 	t.Helper()
-	select {
-	case <-h.done:
-	case <-time.After(2 * time.Second):
+	if _, ok := takeWithin(h.done, uiTimeout); !ok {
 		t.Fatal("onDone not called")
 	}
 }
 
 func (h *harness) expectNothing(t *testing.T) {
 	t.Helper()
-	select {
-	case o := <-h.opened:
+	var o opened
+	var err error
+	var gotSession, gotError bool
+	uiWait(100*time.Millisecond, func() bool {
+		select {
+		case o = <-h.opened:
+			gotSession = true
+			return true
+		case err = <-h.errs:
+			gotError = true
+			return true
+		default:
+			return false
+		}
+	})
+	if gotSession {
 		t.Fatalf("unexpected session %q", o.name)
-	case err := <-h.errs:
+	}
+	if gotError {
 		t.Fatalf("unexpected error %v", err)
-	case <-time.After(100 * time.Millisecond):
 	}
 }
 
@@ -134,7 +166,7 @@ func TestConnectFavoritePinsFingerprintOnFirstUse(t *testing.T) {
 	h.c.start(favRequest())
 	o := h.waitOpened(t)
 	h.waitDone(t)
-	if got := <-h.trusted; got != fp {
+	if got := take(t, h.trusted); got != fp {
 		t.Fatalf("trust dialog got %q", got)
 	}
 	if o.name != "Büro" || o.st.AMTVersion != "16.1.25" || o.s.Config().Password != "secret-1" || o.s.Fingerprint() != fp {
@@ -147,7 +179,7 @@ func TestConnectFavoritePinsFingerprintOnFirstUse(t *testing.T) {
 		t.Fatal("fingerprint not saved")
 	}
 	if len(h.errs) != 0 {
-		t.Fatalf("error shown: %v", <-h.errs)
+		t.Fatalf("error shown: %v", take(t, h.errs))
 	}
 }
 
@@ -205,11 +237,11 @@ func TestConnectAdHocWithBrokenKeychainUsesFirstUse(t *testing.T) {
 	h.c.start(connectRequest{cfg: amt.Config{Host: "device.example.com", Username: "admin", Password: "secret-1", UseTLS: true}})
 	h.waitOpened(t)
 	h.waitDone(t)
-	if got := <-h.trusted; got != fp {
+	if got := take(t, h.trusted); got != fp {
 		t.Fatal("trust dialog not shown")
 	}
 	if len(h.errs) != 0 {
-		t.Fatalf("error shown: %v", <-h.errs)
+		t.Fatalf("error shown: %v", take(t, h.errs))
 	}
 }
 
@@ -242,7 +274,7 @@ func TestConnectKeychainUnavailablePlainStillConnects(t *testing.T) {
 	}
 	h.waitDone(t)
 	if len(h.errs) != 0 {
-		t.Fatalf("typed password and no TLS need no keychain, got: %v", <-h.errs)
+		t.Fatalf("typed password and no TLS need no keychain, got: %v", take(t, h.errs))
 	}
 }
 
@@ -252,7 +284,7 @@ func TestConnectAsksPasswordWhenNotStored(t *testing.T) {
 	h.passwordAnswer = func() (string, bool, bool) { return "typed-1", true, true }
 	h.c.start(connectRequest{cfg: amt.Config{Host: "device.example.com", Username: "admin", UseTLS: true}})
 	o := h.waitOpened(t)
-	if a := <-h.asked; a.host != "device.example.com" || a.user != "admin" || !a.offerSave {
+	if a := take(t, h.asked); a.host != "device.example.com" || a.user != "admin" || !a.offerSave {
 		t.Fatalf("%+v", a)
 	}
 	if o.name != "device.example.com" || o.s.Config().Password != "typed-1" {
@@ -268,10 +300,10 @@ func TestConnectAdHocOffersNoSaveAndStoresNothing(t *testing.T) {
 	h.passwordAnswer = func() (string, bool, bool) { return "typed-1", true, true }
 	h.c.start(connectRequest{cfg: amt.Config{Host: "device.example.com", Username: "admin", UseTLS: true}, savePassword: true})
 	h.waitOpened(t)
-	if a := <-h.asked; a.offerSave {
+	if a := take(t, h.asked); a.offerSave {
 		t.Fatal("save offered for ad-hoc connection")
 	}
-	if got := <-h.trusted; got != fp {
+	if got := take(t, h.trusted); got != fp {
 		t.Fatal("trust dialog not shown")
 	}
 	if _, err := h.keys.Get("device.example.com", "admin"); !errors.Is(err, keychain.ErrNotFound) {
@@ -289,7 +321,7 @@ func TestConnectCancelPasswordDialog(t *testing.T) {
 	h := newHarness(t)
 	h.passwordAnswer = func() (string, bool, bool) { return "", false, false }
 	h.c.start(connectRequest{cfg: amt.Config{Host: "device.example.com", Username: "admin"}})
-	<-h.asked
+	take(t, h.asked)
 	h.waitDone(t)
 	h.expectNothing(t)
 	if len(h.dev.Configs()) != 0 {
@@ -316,7 +348,7 @@ func TestConnectStalePasswordAsksAgain(t *testing.T) {
 		t.Fatal("stale password not replaced")
 	}
 	if len(h.errs) != 0 {
-		t.Fatalf("error shown: %v", <-h.errs)
+		t.Fatalf("error shown: %v", take(t, h.errs))
 	}
 }
 
@@ -338,7 +370,7 @@ func TestConnectTrustDeclined(t *testing.T) {
 	h.addFavorite(t)
 	h.trustAnswer = false
 	h.c.start(favRequest())
-	<-h.trusted
+	take(t, h.trusted)
 	h.waitDone(t)
 	h.expectNothing(t)
 	if _, err := h.keys.GetFingerprint("device.example.com", "admin"); !errors.Is(err, keychain.ErrNotFound) {
@@ -367,7 +399,7 @@ func TestConnectRejectsPortAndIPv6(t *testing.T) {
 		if h.c.start(req) {
 			t.Fatalf("%q accepted", host)
 		}
-		err := <-h.errs
+		err := take(t, h.errs)
 		want := "The host must not contain a port"
 		if strings.TrimSpace(host) == "" {
 			want = "Host is required"
@@ -381,7 +413,7 @@ func TestConnectRejectsPortAndIPv6(t *testing.T) {
 	if h.c.start(req) {
 		t.Fatal("empty username accepted")
 	}
-	if err := <-h.errs; !strings.Contains(err.Error(), "Username is required") {
+	if err := take(t, h.errs); !strings.Contains(err.Error(), "Username is required") {
 		t.Fatalf("err = %v", err)
 	}
 	if len(h.dev.Configs()) != 0 || len(h.done) != 0 {
@@ -401,19 +433,29 @@ func TestConnectNormalizesHost(t *testing.T) {
 	if o.name != "device.example.com" || o.s.Config().Host != "device.example.com" {
 		t.Fatalf("%+v", o)
 	}
-	if host := <-h.done; host != "device.example.com" {
+	if host := take(t, h.done); host != "device.example.com" {
 		t.Fatalf("done host %q", host)
 	}
 }
 
 func TestTrustPromptBlocksUntilAnswer(t *testing.T) {
-	test.NewTempApp(t)
+	newTestApp(t)
 	p := &trustPrompt{ask: func(_, _ string, answer func(bool)) {
 		go func() { time.Sleep(20 * time.Millisecond); answer(false) }()
 	}}
-	ok, err := p.ConfirmFingerprint("device.example.com", fp)
-	if ok || err != nil {
-		t.Fatalf("%v %v", ok, err)
+	// ConfirmFingerprint waits for a callback of the queue: it runs on its own goroutine,
+	// the test goroutine runs the queue while it takes the result.
+	type result struct {
+		ok  bool
+		err error
+	}
+	res := make(chan result, 1)
+	go func() {
+		ok, err := p.ConfirmFingerprint("device.example.com", fp)
+		res <- result{ok, err}
+	}()
+	if r := take(t, res); r.ok || r.err != nil {
+		t.Fatalf("%v %v", r.ok, r.err)
 	}
 }
 
@@ -473,11 +515,11 @@ func TestCancelledAttemptDoesNotEndTheNextOne(t *testing.T) {
 		return session.ConnectFake(h.dev)(context.Background(), cfg, prompt)
 	}
 	h.c.start(favRequest())
-	<-calls
+	take(t, calls)
 	h.c.cancelAll()
 	h.waitDone(t)
 	h.c.start(favRequest())
-	<-calls
+	take(t, calls)
 	o := h.waitOpened(t)
 	h.waitDone(t)
 	close(first)
@@ -488,13 +530,23 @@ func TestCancelledAttemptDoesNotEndTheNextOne(t *testing.T) {
 }
 
 func TestTrustPromptOfCancelledAttemptDoesNotAsk(t *testing.T) {
-	test.NewTempApp(t)
+	newTestApp(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	asked := false
 	p := &trustPrompt{ctx: ctx, ask: func(_, _ string, answer func(bool)) { asked = true; answer(true) }}
-	if ok, err := p.ConfirmFingerprint("device.example.com", fp); ok || err != nil || asked {
-		t.Fatalf("ok=%v err=%v asked=%v", ok, err, asked)
+	type result struct {
+		ok  bool
+		err error
+	}
+	res := make(chan result, 1) // ConfirmFingerprint waits for a callback of the queue: own goroutine
+	go func() {
+		ok, err := p.ConfirmFingerprint("device.example.com", fp)
+		res <- result{ok, err}
+	}()
+	// asked is written by the callback on the test goroutine, read here after the result arrived.
+	if r := take(t, res); r.ok || r.err != nil || asked {
+		t.Fatalf("ok=%v err=%v asked=%v", r.ok, r.err, asked)
 	}
 }
 
@@ -521,7 +573,7 @@ func TestConnectStalePasswordWithoutPinAsksTrustOnce(t *testing.T) {
 		t.Fatalf("pin = %q, %v", got, err)
 	}
 	if len(h.errs) != 0 {
-		t.Fatalf("error shown: %v", <-h.errs)
+		t.Fatalf("error shown: %v", take(t, h.errs))
 	}
 }
 

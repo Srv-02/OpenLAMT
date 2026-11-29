@@ -107,6 +107,21 @@ func recordAlwaysWarnings(out map[string]any) []string {
 	return w
 }
 
+// seenFiles makes the transcript of the next sessions record how many files dir holds when the
+// transcript starts (the clock is read right after the file is created); it returns the maximum.
+func seenFiles(t *testing.T, h *harness, dir string) *atomic.Int64 {
+	t.Helper()
+	var seen atomic.Int64
+	now := h.srv.s.sol.now
+	h.srv.s.sol.now = func() time.Time {
+		if n := int64(len(logFiles(t, dir))); n > seen.Load() {
+			seen.Store(n)
+		}
+		return now()
+	}
+	return &seen
+}
+
 var solLogName = regexp.MustCompile(`^openlamt-NUC-\d{4}-\d\d-\d\d-\d{6}(-\d+)?\.log$`)
 
 // TestSOLTranscriptRecordsOutputAndInput: the whole session is in the file, also output the
@@ -215,16 +230,24 @@ func TestSOLTranscriptRefusesConnectWithoutTranscript(t *testing.T) {
 	})
 	t.Run("device refuses", func(t *testing.T) {
 		h, _, dir := solAlwaysHarness(t)
+		seen := seenFiles(t, h, dir)
 		h.devices["192.0.2.10"].SOL.Err = &redir.RedirectionError{Stage: "start", Status: 1}
 		h.mustFail("sol_connect", dev("NUC"), "Another SOL session")
+		if seen.Load() != 1 {
+			t.Fatalf("the transcript file existed %d times during the open", seen.Load())
+		}
 		if n := len(logFiles(t, dir)); n != 0 || h.solEntry("NUC") != nil {
 			t.Fatalf("%d files, entry %v", n, h.solEntry("NUC"))
 		}
 	})
 	t.Run("device unreachable", func(t *testing.T) { // openRedirection fails: the new file goes away again
 		h, _, dir := solAlwaysHarness(t)
+		seen := seenFiles(t, h, dir)
 		delete(h.devices, "192.0.2.10")
 		h.mustFail("sol_connect", dev("NUC"), "no route to host")
+		if seen.Load() != 1 {
+			t.Fatalf("the transcript file existed %d times during the open", seen.Load())
+		}
 		if n := len(logFiles(t, dir)); n != 0 || h.solEntry("NUC") != nil {
 			t.Fatalf("%d files, entry %v", n, h.solEntry("NUC"))
 		}
@@ -428,7 +451,7 @@ func failTranscript(h *harness) *solConn {
 	return c
 }
 
-// ended reports whether the session of NUC ended.
+// solEnded reports whether the session of NUC ended.
 func solEnded(h *harness) bool {
 	e := h.solEntry("NUC")
 	if e == nil {
@@ -498,9 +521,29 @@ func TestSOLTranscriptWriteErrorClosesSession(t *testing.T) {
 		first := h.mustOK("sol_connect", dev("NUC"))["transcript"].(string)
 		p := d.peer()
 		go collectPeer(p)
-		c := failTranscript(h)
+		c := h.solEntry("NUC").client
+		// Hold onFail back: the client provably still runs while the transcript has failed.
+		release := make(chan struct{})
+		c.solLog.mu.Lock()
+		old := c.solLog.onFail
+		c.solLog.onFail = func() { <-release; old() }
+		c.solLog.mu.Unlock()
+		released := false
+		free := func() {
+			if !released {
+				released = true
+				close(release)
+			}
+		}
+		defer free()
+		failTranscript(h)
 		p.Data(t, []byte("x\n"))
 		eventually(t, "the failure", func() bool { return c.failure() != nil })
+		select {
+		case <-c.Done():
+			t.Fatal("the client ended before sol_connect")
+		default:
+		}
 		d.accept()
 		again := h.mustOK("sol_connect", dev("NUC"))
 		if again["already_open"] != false || again["transcript"] == first {
@@ -511,6 +554,7 @@ func TestSOLTranscriptWriteErrorClosesSession(t *testing.T) {
 		default:
 			t.Fatal("the failed client still runs after sol_connect")
 		}
+		free()
 		answerEnd(d.peer())
 		h.mustOK("sol_disconnect", dev("NUC"))
 	})

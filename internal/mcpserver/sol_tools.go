@@ -110,7 +110,7 @@ func (s *server) solConnect(ctx context.Context, req *mcp.CallToolRequest, in kv
 		if out.Transcript = e.client.transcript(); out.Transcript != "" {
 			out.Warnings = append(out.Warnings, "This serial console session is written to a transcript by the server configuration "+
 				"(capture.record_always): "+out.Transcript+". It holds the console output and your input (text marked secret as ***). "+
-				"You cannot stop it; it ends with the session (sol_disconnect, the idle timeout, the device, or when this server stops). A person can read it later.")
+				"You cannot stop it; it ends with the session (sol_disconnect, the idle timeout, the device, a transcript write error, or when this server stops). A person can read it later.")
 		}
 		return nil
 	})

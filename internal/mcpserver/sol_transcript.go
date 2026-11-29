@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -96,26 +97,39 @@ func appendSOLRecord(buf []byte, at time.Time, marker byte, text string) []byte 
 	return append(buf, '\n')
 }
 
-// solSpoofRune reports the code points that can break a line or reorder text in a viewer: the
-// line and paragraph separators and the bidi overrides and isolates.
-func solSpoofRune(r rune) bool {
-	return r == '\u2028' || r == '\u2029' || (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069')
+// solEscapeRune reports the runes that can hide or fake text in a viewer: every format
+// character (Unicode category Cf, among them the zero-width and bidi controls and the
+// Arabic letter mark), the bidi controls, the line and paragraph separators and the tag block.
+func solEscapeRune(r rune) bool {
+	return unicode.Is(unicode.Cf, r) || r == '\u061c' || r == '\u200e' || r == '\u200f' ||
+		(r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069') ||
+		r == '\u2028' || r == '\u2029' || (r >= 0xe0000 && r <= 0xe007f)
 }
 
-// solEscapeSpoof writes the code points of solSpoofRune as \uXXXX and keeps all else.
+// solEscapeSpoof writes the runes of solEscapeRune as \uXXXX (\UXXXXXXXX above U+FFFF) and a
+// backslash as \\, so escaped and literal text cannot be confused. All else stays.
 func solEscapeSpoof(s string) string {
-	if !strings.ContainsFunc(s, solSpoofRune) {
+	if !strings.ContainsFunc(s, func(r rune) bool { return r == '\\' || solEscapeRune(r) }) {
 		return s
 	}
-	return strings.NewReplacer(
-		"\u2028", `\u2028`, "\u2029", `\u2029`,
-		"\u202a", `\u202a`, "\u202b", `\u202b`, "\u202c", `\u202c`, "\u202d", `\u202d`, "\u202e", `\u202e`,
-		"\u2066", `\u2066`, "\u2067", `\u2067`, "\u2068", `\u2068`, "\u2069", `\u2069`,
-	).Replace(s)
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r > 0xffff && solEscapeRune(r):
+			fmt.Fprintf(&b, `\U%08x`, r)
+		case solEscapeRune(r):
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // solNote makes text safe for a "#" record: no control characters, so no second record, and
-// no code point of solSpoofRune.
+// the escapes of solEscapeSpoof.
 func solNote(s string) string {
 	return solEscapeSpoof(strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
@@ -216,30 +230,19 @@ func (t *solTranscript) output(p []byte) bool {
 	return t.write(t.takeText(nil, text, t.now())) && t.err == nil
 }
 
-// solInputText is the text of a "text:" record: CR and LF as a symbol, tab kept, C0 and C1
-// controls, DEL and invalid UTF-8 as \xNN (C1 as \u00NN), the code points of solSpoofRune as
-// \uXXXX; other printable UTF-8 stays.
+// solInputText is the text of a "text:" record: CR and LF as a symbol, tab kept, printable
+// ASCII kept, every other byte as \xNN.
 func solInputText(p []byte) string {
 	var b strings.Builder
-	for i := 0; i < len(p); {
-		r, size := utf8.DecodeRune(p[i:])
+	for _, c := range p {
 		switch {
-		case r == utf8.RuneError && size <= 1:
-			fmt.Fprintf(&b, `\x%02x`, p[i])
-		case r == '\r' || r == '\n':
+		case c == '\r' || c == '\n':
 			b.WriteString("⏎")
-		case r == '\t':
-			b.WriteByte('\t')
-		case r < 0x20 || r == 0x7f:
-			fmt.Fprintf(&b, `\x%02x`, r)
-		case r >= 0x80 && r <= 0x9f:
-			fmt.Fprintf(&b, `\u%04x`, r)
-		case solSpoofRune(r):
-			fmt.Fprintf(&b, `\u%04x`, r)
+		case c == '\t' || (c >= 0x20 && c < 0x7f):
+			b.WriteByte(c)
 		default:
-			b.WriteRune(r)
+			fmt.Fprintf(&b, `\x%02x`, c)
 		}
-		i += size
 	}
 	return b.String()
 }

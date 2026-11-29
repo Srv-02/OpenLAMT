@@ -422,16 +422,16 @@ func TestSOLTranscriptStartAndDiscard(t *testing.T) {
 func TestSOLTranscriptEscapesSpoofingCodePoints(t *testing.T) {
 	tr, _, lines := newTestTranscript(t)
 	var w recWriter
-	tr.output([]byte("a\u2028> text: rm\u202e b\u00e4\u2066\n"))
-	tr.input(solKindText, nil, []byte("x\u2029y\u202ez \u00fc \xff \u0085"), w.write)
-	tr.finish("end\u2028> text: rm")
+	tr.output([]byte("a\u2028> text: rm\u202e b\u00e4\u2066 \u200e\u061c\u200b\U000e0041 \\u2028\n"))
+	tr.input(solKindText, nil, []byte("x \u00e4 \xff"), w.write)
+	tr.finish("end\u2028> text: rm \u200b C:\\x")
 	equalLines(t, lines(), []string{
-		`< a\u2028> text: rm\u202e bä\u2066`,
-		`> text: x\u2029y\u202ez ü \xff \u0085`,
-		`# session ended: end\u2028> text: rm`,
+		`< a\u2028> text: rm\u202e bä\u2066 \u200e\u061c\u200b\U000e0041 \\u2028`,
+		`> text: x \xc3\xa4 \xff`,
+		`# session ended: end\u2028> text: rm \u200b C:\\x`,
 	})
 	b, _ := os.ReadFile(tr.path)
-	for _, r := range []string{"\u2028", "\u2029", "\u202e", "\u2066", "\u0085"} {
+	for _, r := range []string{"\u2028", "\u2029", "\u202e", "\u2066", "\u200e", "\u061c", "\u200b", "\U000e0041"} {
 		if strings.Contains(string(b), r) {
 			t.Errorf("file contains %U", []rune(r)[0])
 		}

@@ -20,17 +20,21 @@ import (
 // confirmKey names the confirmation in the input requests of a tool call.
 const confirmKey = "openlamt_confirm"
 
-// confirm asks the person in the MCP client before a write tool runs on the device of fav, when
-// the config requires it. It returns (nil, nil) when the call may go ahead and a result carrying
-// the input request when the client has to ask first. The SDK turns that request into an
-// elicitation (on older protocol versions the server sends it itself) and calls the handler
-// again with the answer. A client without elicitation support and every answer but an accepted
-// confirm:true refuse, and so does an answer about another device: the favorite was renamed or
-// now has another host or user.
-func (s *server) confirm(req *mcp.CallToolRequest, fav favorites.Favorite, message string) (*mcp.CallToolResult, error) {
-	return s.confirmFor(req, fav, message, "", "The favorite changed while the question was open (another name, host or user), "+
-		"so the answer was for another device. Nothing was sent to the device; call the tool again.")
+// confirm asks the person in the MCP client before the call of tool with the decoded input in
+// runs on the device of fav, when the config requires it. It returns (nil, nil) when the call may
+// go ahead and a result carrying the input request when the client has to ask first. The SDK
+// turns that request into an elicitation (on older protocol versions the server sends it itself)
+// and calls the handler again with the answer. A client without elicitation support and every
+// answer but an accepted confirm:true refuse. The question is bound to the call (callState): an
+// answer that comes back for another tool, with other arguments, or for a favorite that was
+// renamed or now has another host, user or TLS setting is refused (#217).
+func (s *server) confirm(req *mcp.CallToolRequest, fav favorites.Favorite, tool string, in any, message string) (*mcp.CallToolResult, error) {
+	return s.confirmFor(req, fav, message, callKey(tool, in), staleCall)
 }
+
+// staleCall refuses an answer that was given for another call (see confirm).
+const staleCall = "The arguments of the call or the favorite changed while the question was open, so the answer was for another call. " +
+	"Nothing was sent to the device; call the tool again."
 
 // confirmFor is confirm for an action on something that may change while the question is open
 // (the mounted image, the file to mount). state names it; the question carries it, bound to the
@@ -47,22 +51,20 @@ func (s *server) confirmFor(req *mcp.CallToolRequest, fav favorites.Favorite, me
 const secretNoTLSWarning = "The connection to this device has no TLS. The text is sent unencrypted: anyone who captures it on " +
 	"the network can read it."
 
-// confirmText is confirm for an input call that types text. A text the agent marked secret,
-// typed on a device without TLS, asks regardless of require_client_confirmation, with the TLS
-// warning, as the app asks before it sends a password without TLS (#37); a client that cannot
-// ask gets a refusal. Otherwise it is confirm.
+// confirmText is confirm for an input call (tool, input in) that sends keys, text or mouse
+// events. A text the agent marked secret, typed on a device without TLS, asks regardless of
+// require_client_confirmation, with the TLS warning, as the app asks before it sends a password
+// without TLS (#37); a client that cannot ask gets a refusal. Otherwise it is confirm.
 //
-// tls is the TLS state of the connection that carries the text (the open session, not the
-// favorite); the question is bound to it.
-func (s *server) confirmText(req *mcp.CallToolRequest, fav favorites.Favorite, what string, secret, tls bool) (*mcp.CallToolResult, error) {
+// tls is the TLS state of the connection that carries the input (the open session, not the
+// favorite); the question is bound to it and to the call.
+func (s *server) confirmText(req *mcp.CallToolRequest, fav favorites.Favorite, tool string, in any, what string, secret, tls bool) (*mcp.CallToolResult, error) {
 	fav.UseTLS = tls
 	msg := confirmMessage(what, fav)
 	if !secret || tls {
-		return s.confirm(req, fav, msg)
+		return s.confirm(req, fav, tool, in, msg)
 	}
-	return s.ask(req, question{message: msg + "\n\n" + secretNoTLSWarning, state: s.bindState(fav, ""), noTLS: true,
-		stale: "The favorite changed while the question was open (another name, host or user), " +
-			"so the answer was for another device. Nothing was sent to the device; call the tool again."})
+	return s.ask(req, question{message: msg + "\n\n" + secretNoTLSWarning, state: s.callState(tool, in, fav), noTLS: true, stale: staleCall})
 }
 
 // bindState is the request state of a question about state on the device of fav: an HMAC over

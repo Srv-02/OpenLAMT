@@ -65,11 +65,18 @@ func levelName(l amt.Level) string {
 // was renamed or now points to another host or user does not match and is refused. The key is
 // the server's own, so the state reveals nothing about the input, the password included.
 func (s *server) callState(tool string, in any, fav favorites.Favorite) string {
+	return s.bindState(fav, callKey(tool, in))
+}
+
+// callKey names the call of tool with the decoded input in, for bindState: the tool name and the
+// input as JSON. The input is the struct the SDK decoded from the arguments, never filled from
+// server state, so both rounds of a question give the same key.
+func callKey(tool string, in any) string {
 	b, err := json.Marshal(in)
 	if err != nil {
 		panic(err) // the inputs are plain structs
 	}
-	return s.bindState(fav, tool+"\x00"+string(b))
+	return tool + "\x00" + string(b)
 }
 
 // confirmChange asks the person in the MCP client before c, as the app does: orange and red

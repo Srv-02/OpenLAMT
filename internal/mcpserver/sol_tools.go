@@ -224,9 +224,9 @@ func (s *server) solRead(ctx context.Context, _ *mcp.CallToolRequest, in solRead
 
 // --- sol_type_text and sol_send_keys
 
-// confirmSOL asks the person in the MCP client before SOL input, when the config wants it, and
-// only for a call that can run: the device needs a running session.
-func (s *server) confirmSOL(req *mcp.CallToolRequest, fav favorites.Favorite, what string, secret bool) (*mcp.CallToolResult, error) {
+// confirmSOL asks the person in the MCP client before the SOL input call of tool with input in,
+// when the config wants it, and only for a call that can run: the device needs a running session.
+func (s *server) confirmSOL(req *mcp.CallToolRequest, fav favorites.Favorite, tool string, in any, what string, secret bool) (*mcp.CallToolResult, error) {
 	tls := fav.UseTLS
 	if err := s.sol.use(fav, func(e *solEntry) error {
 		if !e.alive() {
@@ -237,7 +237,7 @@ func (s *server) confirmSOL(req *mcp.CallToolRequest, fav favorites.Favorite, wh
 	}); err != nil {
 		return nil, err
 	}
-	return s.confirmText(req, fav, what, secret, tls)
+	return s.confirmText(req, fav, tool, in, what, secret, tls)
 }
 
 // solWrite sends p to the running session of the device of fav through the gate (solConn.send);
@@ -315,7 +315,7 @@ func (s *server) solTypeText(_ context.Context, req *mcp.CallToolRequest, in sol
 	if err != nil {
 		return nil, solTypeOutput{}, err
 	}
-	if res, err := s.confirmSOL(req, fav, solTypePrompt(text, enters, in.Secret), in.Secret); res != nil || err != nil {
+	if res, err := s.confirmSOL(req, fav, "sol_type_text", in, solTypePrompt(text, enters, in.Secret), in.Secret); res != nil || err != nil {
 		return res, solTypeOutput{}, err
 	}
 	p := []byte(strings.ReplaceAll(text, "\n", "\r"))
@@ -358,7 +358,7 @@ func (s *server) solSendKeys(_ context.Context, req *mcp.CallToolRequest, in sol
 	if err != nil {
 		return nil, sendKeysOutput{}, err
 	}
-	if res, err := s.confirmSOL(req, fav, "press "+list+" on the serial console", false); res != nil || err != nil {
+	if res, err := s.confirmSOL(req, fav, "sol_send_keys", in, "press "+list+" on the serial console", false); res != nil || err != nil {
 		return res, sendKeysOutput{}, err
 	}
 	if err := s.solWrite(fav, p, solKindKeys, names); err != nil {

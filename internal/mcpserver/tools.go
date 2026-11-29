@@ -539,7 +539,7 @@ func (s *server) powerAction(ctx context.Context, req *mcp.CallToolRequest, in p
 	if action.Destructive() && !s.cfg.Enabled(GroupDestructive) {
 		return nil, powerOutput{}, s.destructiveRefused("Power " + in.Action)
 	}
-	if res, err := s.confirm(req, fav, confirmMessage("run power "+in.Action, fav)); res != nil || err != nil {
+	if res, err := s.confirm(req, fav, "power_action", in, confirmMessage("run power "+in.Action, fav)); res != nil || err != nil {
 		return res, powerOutput{}, err
 	}
 	sess, st, warnings, err := s.openFav(ctx, fav)
@@ -615,7 +615,7 @@ func (s *server) bootToBIOS(ctx context.Context, req *mcp.CallToolRequest, in bo
 	if err != nil {
 		return nil, bootOutput{}, err
 	}
-	if res, err := s.confirm(req, fav, confirmMessage("boot into BIOS setup (a running device is reset)", fav)); res != nil || err != nil {
+	if res, err := s.confirm(req, fav, "boot_to_bios", in, confirmMessage("boot into BIOS setup (a running device is reset)", fav)); res != nil || err != nil {
 		return res, bootOutput{}, err
 	}
 	sess, st, warnings, err := s.openFav(ctx, fav)

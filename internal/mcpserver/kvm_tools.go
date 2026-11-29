@@ -463,8 +463,9 @@ type sendKeysOutput struct {
 	Sent   int    `json:"sent" jsonschema:"number of keys and combinations sent"`
 }
 
-// confirmInput asks the person in the MCP client before an input call, when the config wants it.
-func (s *server) confirmInput(req *mcp.CallToolRequest, fav favorites.Favorite, what string, secret bool) (*mcp.CallToolResult, error) {
+// confirmInput asks the person in the MCP client before the input call of tool with input in,
+// when the config wants it.
+func (s *server) confirmInput(req *mcp.CallToolRequest, fav favorites.Favorite, tool string, in any, what string, secret bool) (*mcp.CallToolResult, error) {
 	if !s.kvm.has(fav) {
 		return nil, s.kvm.missing(fav) // do not ask a person for a call that cannot run
 	}
@@ -473,7 +474,7 @@ func (s *server) confirmInput(req *mcp.CallToolRequest, fav favorites.Favorite, 
 	if t, ok := s.kvm.sessionTLS(fav); ok {
 		tls = t
 	}
-	return s.confirmText(req, fav, what, secret, tls)
+	return s.confirmText(req, fav, tool, in, what, secret, tls)
 }
 
 // sleepCtx waits d unless ctx ends first.
@@ -511,7 +512,7 @@ func (s *server) kvmSendKeys(ctx context.Context, req *mcp.CallToolRequest, in s
 	if err != nil {
 		return nil, sendKeysOutput{}, err
 	}
-	if res, err := s.confirmInput(req, fav, "press "+list, false); res != nil || err != nil {
+	if res, err := s.confirmInput(req, fav, "kvm_send_keys", in, "press "+list, false); res != nil || err != nil {
 		return res, sendKeysOutput{}, err
 	}
 	err = s.kvm.use(ctx, fav, func(_ *kvmEntry, c *kvmInput) error {
@@ -611,7 +612,7 @@ func (s *server) kvmMouse(ctx context.Context, req *mcp.CallToolRequest, in mous
 	if err != nil {
 		return nil, mouseOutput{}, err
 	}
-	if res, err := s.confirmInput(req, fav, "use the mouse: "+what, false); res != nil || err != nil {
+	if res, err := s.confirmInput(req, fav, "kvm_mouse", in, "use the mouse: "+what, false); res != nil || err != nil {
 		return res, mouseOutput{}, err
 	}
 	var out mouseOutput
@@ -767,7 +768,7 @@ func (s *server) kvmTypeText(ctx context.Context, req *mcp.CallToolRequest, in t
 	if in.Secret {
 		rec.action += ", secret"
 	}
-	if res, err := s.confirmInput(req, fav, typePrompt(plan, in.Secret), in.Secret); res != nil || err != nil {
+	if res, err := s.confirmInput(req, fav, "kvm_type_text", in, typePrompt(plan, in.Secret), in.Secret); res != nil || err != nil {
 		return res, typeOutput{}, err
 	}
 	err = s.kvm.use(ctx, fav, func(_ *kvmEntry, c *kvmInput) error {

@@ -442,7 +442,9 @@ func TestConnectStalePasswordUncheckedDeleteError(t *testing.T) {
 			h.c.keys = failDelete{Store: h.keys, err: tc.err}
 			h.passwordAnswer = func() (string, bool, bool) { h.dev.SetStatusErr(nil); return "new-1", false, true }
 			h.c.start(connectRequest{cfg: amt.Config{Host: "device.example.com", Username: "admin", UseTLS: true}})
-			h.waitOpened(t)
+			// The session opens and the keychain error follows; both can be queued at once, so
+			// take the session from its own channel instead of racing it against errs.
+			take(t, h.opened)
 			h.waitDone(t)
 			if !tc.wantErr {
 				if len(h.errs) != 0 {

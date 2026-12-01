@@ -72,7 +72,7 @@ func TestPanelDialogsShareWidthAndButtonOrder(t *testing.T) {
 		{"mismatch", func() {
 			showMismatchDialog(w, &amt.FingerprintMismatchError{Host: "h.example.com", Expected: fpr, Actual: fpr})
 		}, "Close"},
-		{"password", func() { showPasswordDialog(w, "h.example.com", "admin", true, func(string, bool, bool) {}) }, lang.L("Cancel") + "|Connect"},
+		{"password", func() { showPasswordDialog(w, "h.example.com", "admin", true, false, func(string, bool, bool) {}) }, lang.L("Cancel") + "|Connect"},
 		{"consent", func() { showConsentDialog(w, func(string, bool) {}) }, lang.L("Cancel") + "|Continue"},
 	}
 	for _, c := range cases {
@@ -193,7 +193,7 @@ func TestPasswordDialogFocusEnterEscAndAnswers(t *testing.T) {
 	}
 	var r res
 	answer := func(pw string, save, ok bool) { r = res{pw, save, ok, r.calls + 1} }
-	showPasswordDialog(w, "h.example.com", "admin", true, answer)
+	showPasswordDialog(w, "h.example.com", "admin", true, true, answer)
 	var entry *dialogEntry
 	walk(c.Overlays().Top(), func(o fyne.CanvasObject) {
 		if e, ok := o.(*dialogEntry); ok {
@@ -209,7 +209,7 @@ func TestPasswordDialogFocusEnterEscAndAnswers(t *testing.T) {
 		t.Fatalf("Enter: %+v", r)
 	}
 
-	showPasswordDialog(w, "h.example.com", "admin", true, answer)
+	showPasswordDialog(w, "h.example.com", "admin", true, true, answer)
 	check := overlayCheck(t, w)
 	test.Tap(check)
 	test.Tap(overlayButton(t, w, "Connect"))
@@ -218,7 +218,7 @@ func TestPasswordDialogFocusEnterEscAndAnswers(t *testing.T) {
 	}
 
 	// Without an offer there is no check box and save is false.
-	showPasswordDialog(w, "h.example.com", "admin", false, answer)
+	showPasswordDialog(w, "h.example.com", "admin", false, false, answer)
 	walk(c.Overlays().Top(), func(o fyne.CanvasObject) {
 		if _, ok := o.(*dialogCheck); ok {
 			t.Error("check box offered")
@@ -234,10 +234,35 @@ func TestPasswordDialogFocusEnterEscAndAnswers(t *testing.T) {
 	if r.ok || r.save || r.calls != 3 || open(w) {
 		t.Fatalf("Esc: %+v", r)
 	}
-	showPasswordDialog(w, "h.example.com", "admin", true, answer)
+	showPasswordDialog(w, "h.example.com", "admin", true, true, answer)
 	test.Tap(overlayButton(t, w, lang.L("Cancel")))
 	if r.ok || r.calls != 4 {
 		t.Fatalf("Cancel: %+v", r)
+	}
+}
+
+// "Save password" starts in the given state: unchecked for a favorite without a saved
+// password (#236), checked when a stale saved password is replaced.
+func TestPasswordDialogSaveStartsAsGiven(t *testing.T) {
+	w, _ := panelHarness(t)
+	var save, ok bool
+	answer := func(_ string, s, o bool) { save, ok = s, o }
+	for _, checked := range []bool{false, true} {
+		showPasswordDialog(w, "h.example.com", "admin", true, checked, answer)
+		if got := overlayCheck(t, w).Checked; got != checked {
+			t.Fatalf("saveChecked %v: box shows %v", checked, got)
+		}
+		test.Tap(overlayButton(t, w, "Connect"))
+		if save != checked || !ok {
+			t.Fatalf("saveChecked %v: save=%v ok=%v", checked, save, ok)
+		}
+	}
+	// Ticking the unchecked box saves.
+	showPasswordDialog(w, "h.example.com", "admin", true, false, answer)
+	test.Tap(overlayCheck(t, w))
+	test.Tap(overlayButton(t, w, "Connect"))
+	if !save || !ok {
+		t.Fatalf("ticked: save=%v ok=%v", save, ok)
 	}
 }
 

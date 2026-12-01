@@ -183,7 +183,7 @@ func seriesManager(t *testing.T, dir string, apply func(fyne.App)) {
 	showTrustDialog(s.win, "192.0.2.10", fp, true, func(bool) {})
 	shot("dialog-trust")
 	closeOverlays(s.win)
-	showPasswordDialog(s.win, "192.0.2.10", "admin", true, func(string, bool, bool) {})
+	showPasswordDialog(s.win, "192.0.2.10", "admin", true, false, func(string, bool, bool) {})
 	shot("dialog-password")
 	closeOverlays(s.win)
 	showMessage(s.win, "Something went wrong", "The device at 192.0.2.10 did not answer.", "dial tcp 192.0.2.10:16993: i/o timeout")

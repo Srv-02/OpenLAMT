@@ -357,6 +357,107 @@ func TestConnectStalePasswordAsksAgain(t *testing.T) {
 	}
 }
 
+// staleFavorite sets up a favorite whose saved password the device rejects.
+func staleFavorite(h *harness) {
+	h.mgr.Upsert(favorites.Favorite{Host: "device.example.com", Username: "admin", UseTLS: true})
+	h.keys.Set("device.example.com", "admin", "old-1")
+	h.keys.SetFingerprint("device.example.com", "admin", fp)
+	h.dev.SetStatusErr(fmt.Errorf("%w: 401 Unauthorized", errors.New("wsman.Client post received")))
+}
+
+// "Save password" unchecked after a rejected saved password: the stale password is removed
+// once the new one works, and the start window is told to look the keychain up again.
+func TestConnectStalePasswordUncheckedRemovesIt(t *testing.T) {
+	h := newHarness(t)
+	staleFavorite(h)
+	changed := make(chan string, 4)
+	h.c.onPasswordSaved = func(host, _ string) { hook(t, changed, host) }
+	h.passwordAnswer = func() (string, bool, bool) { h.dev.SetStatusErr(nil); return "new-1", false, true }
+	h.c.start(connectRequest{cfg: amt.Config{Host: "device.example.com", Username: "admin", UseTLS: true}})
+	o := h.waitOpened(t)
+	if o.s.Config().Password != "new-1" {
+		t.Fatal("session uses old password")
+	}
+	if _, err := h.keys.Get("device.example.com", "admin"); !errors.Is(err, keychain.ErrNotFound) {
+		t.Fatalf("stale password still saved: %v", err)
+	}
+	if len(changed) != 1 {
+		t.Fatalf("onPasswordSaved called %d times", len(changed))
+	}
+	if len(h.errs) != 0 {
+		t.Fatalf("error shown: %v", take(t, h.errs))
+	}
+}
+
+// A failed or cancelled new attempt removes nothing, like Set only happens on success.
+func TestConnectStalePasswordUncheckedFailureKeepsIt(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer func() (string, bool, bool)
+	}{
+		{"failed", func() (string, bool, bool) { return "new-1", false, true }},
+		{"cancelled", func() (string, bool, bool) { return "", false, false }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			staleFavorite(h)
+			h.passwordAnswer = tc.answer
+			h.c.start(connectRequest{cfg: amt.Config{Host: "device.example.com", Username: "admin", UseTLS: true}})
+			take(t, h.asked)
+			if tc.name == "failed" {
+				if err := h.waitError(t); !errors.Is(err, session.ErrAuth) {
+					t.Fatalf("err = %v", err)
+				}
+			}
+			h.waitDone(t)
+			h.expectNothing(t)
+			if pw, _ := h.keys.Get("device.example.com", "admin"); pw != "old-1" {
+				t.Fatalf("saved password = %q", pw)
+			}
+		})
+	}
+}
+
+// failDelete fails every Delete with err and passes the rest to the Store.
+type failDelete struct {
+	keychain.Store
+	err error
+}
+
+func (f failDelete) Delete(string, string) error { return f.err }
+
+// A Delete error is reported like a Set error; an entry that is already gone is no error.
+func TestConnectStalePasswordUncheckedDeleteError(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		err     error
+		wantErr bool
+	}{
+		{"broken keychain", errors.New("no secret service"), true},
+		{"already gone", keychain.ErrNotFound, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			staleFavorite(h)
+			h.c.keys = failDelete{Store: h.keys, err: tc.err}
+			h.passwordAnswer = func() (string, bool, bool) { h.dev.SetStatusErr(nil); return "new-1", false, true }
+			h.c.start(connectRequest{cfg: amt.Config{Host: "device.example.com", Username: "admin", UseTLS: true}})
+			h.waitOpened(t)
+			h.waitDone(t)
+			if !tc.wantErr {
+				if len(h.errs) != 0 {
+					t.Fatalf("error shown: %v", take(t, h.errs))
+				}
+				return
+			}
+			var ke *favorites.KeychainError
+			if err := take(t, h.errs); !errors.As(err, &ke) || !strings.Contains(err.Error(), "no secret service") {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}
+
 func TestConnectWrongTypedPasswordReportsError(t *testing.T) {
 	h := newHarness(t)
 	h.dev.SetStatusErr(fmt.Errorf("%w: 401 Unauthorized", errors.New("wsman.Client post received")))

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 
 	"fyne.io/fyne/v2/test"
@@ -105,6 +107,76 @@ func TestCancelAfterPersistRefreshesSavedState(t *testing.T) {
 		t.Fatal("no keychain refresh after the cancelled attempt")
 	}
 	if s.values["password"].Text != "Saved in keychain" || !s.saved[deviceKey("device.example.com", "admin")] {
+		t.Fatalf("cache stayed stale: %q", s.values["password"].Text)
+	}
+}
+
+// staleSaved sets up a selected favorite whose saved password the device rejects.
+func staleSaved(t *testing.T, h *startHarness) {
+	t.Helper()
+	s := h.s
+	s.mgr.Upsert(favorites.Favorite{Host: "device.example.com", Username: "admin"})
+	h.keys.Set("device.example.com", "admin", "old-1")
+	h.dev.SetStatusErr(fmt.Errorf("%w: 401 Unauthorized", errors.New("wsman.Client post received")))
+	h.reload(t)
+	test.Tap(s.rows[deviceKey("device.example.com", "admin")])
+	if s.values["password"].Text != "Saved in keychain" {
+		t.Fatal("precondition")
+	}
+}
+
+// Connecting without "Save password" after a rejected saved password updates the detail view.
+func TestConnectStalePasswordUncheckedUpdatesDetail(t *testing.T) {
+	h := newStart(t)
+	s := h.s
+	staleSaved(t, h)
+	s.conn.askPassword = func(_, _ string, _, _ bool, answer func(string, bool, bool)) {
+		h.dev.SetStatusErr(nil)
+		answer("new-1", false, true)
+	}
+	test.Tap(s.connectBtn)
+	h.waitCfg(t)
+	h.waitEnded(t)
+	if s.values["password"].Text != "Not saved" || s.saved[deviceKey("device.example.com", "admin")] {
+		t.Fatalf("detail not updated: %q", s.values["password"].Text)
+	}
+}
+
+// cancelAfterDelete cancels the running attempts once the password is removed, like a click
+// on Cancel between persist and the end of the attempt.
+type cancelAfterDelete struct {
+	keychain.Store
+	cancel func()
+}
+
+func (c cancelAfterDelete) Delete(host, user string) error {
+	err := c.Store.Delete(host, user)
+	c.cancel()
+	return err
+}
+
+// An attempt cancelled after the stale password was removed skips onOpened, but the cache
+// must not stay on "Saved in keychain".
+func TestCancelAfterDeleteRefreshesSavedState(t *testing.T) {
+	h := newStart(t)
+	s := h.s
+	staleSaved(t, h)
+	s.conn.keys = cancelAfterDelete{Store: h.keys, cancel: s.conn.cancelAll}
+	looked := make(chan struct{}, 4)
+	s.lookupPassword = func(host, user string, answer func(bool)) {
+		pw, err := h.keys.Get(host, user)
+		answer(err == nil && pw != "")
+		signal(looked)
+	}
+	s.conn.askPassword = func(_, _ string, _, _ bool, answer func(string, bool, bool)) {
+		h.dev.SetStatusErr(nil)
+		answer("new-1", false, true)
+	}
+	test.Tap(s.connectBtn)
+	if _, ok := takeWithin(looked, uiTimeout); !ok {
+		t.Fatal("no keychain refresh after the cancelled attempt")
+	}
+	if s.values["password"].Text != "Not saved" || s.saved[deviceKey("device.example.com", "admin")] {
 		t.Fatalf("cache stayed stale: %q", s.values["password"].Text)
 	}
 }

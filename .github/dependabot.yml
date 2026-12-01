@@ -1,0 +1,18 @@
+# Weekly pull requests for new versions of Go modules (Fyne, go-wsman-messages, ...)
+# and of the GitHub Actions used by the workflows.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+      include: scope
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+      include: scope

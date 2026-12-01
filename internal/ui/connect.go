@@ -22,6 +22,7 @@ type connectRequest struct {
 	savePassword bool       // set by the password dialog; only honoured for favorites
 	isFavorite   bool       // set by prepare: host and user belong to a favorite
 	fromKeychain bool       // set by prepare: password came from the keychain
+	replaceSaved bool       // set by fail: the keychain password was rejected and is asked again
 	tofu         bool       // set by dial: cfg.Fingerprint was confirmed in this flow, not yet stored
 	att          *attempt   // set by start
 }
@@ -48,7 +49,7 @@ type connector struct {
 	onOpened func(s *session.Session, st amt.Status, name string)
 	onError  func(error)
 	onDone   func(host, user string) // end of an attempt, after onOpened or the error, or at cancel
-	// onPasswordSaved: "Save password" was used; called before onOpened, also when the attempt was cancelled meanwhile.
+	// onPasswordSaved: the saved password was stored or removed; called before onOpened, also when the attempt was cancelled meanwhile.
 	onPasswordSaved func(host, user string)
 
 	// Dialogs, replaced in tests. saveChecked is the initial state of "Save password".
@@ -218,9 +219,9 @@ func (c *connector) dial(req connectRequest) {
 	if name == "" {
 		name = req.cfg.Host
 	}
-	saved := req.isFavorite && req.savePassword && !req.fromKeychain
+	changed := req.isFavorite && !req.fromKeychain && (req.savePassword || req.replaceSaved)
 	fyne.Do(func() {
-		if saved && c.onPasswordSaved != nil { // also after a cancel: the keychain changed either way
+		if changed && c.onPasswordSaved != nil { // also after a cancel: the keychain changed either way
 			c.onPasswordSaved(req.cfg.Host, req.cfg.Username)
 		}
 		if !c.take(req) { // cancelled: the user no longer expects a window
@@ -236,9 +237,11 @@ func (c *connector) dial(req connectRequest) {
 }
 
 // fail reports a failed attempt on the Fyne thread. A stale keychain password is asked once
-// more, with "Save password" checked: the new password replaces the saved one.
+// more, with "Save password" checked: the new password replaces the saved one; unchecked, the
+// saved one is removed once the new password works.
 func (c *connector) fail(req connectRequest, err error) {
 	if errors.Is(err, session.ErrAuth) && req.fromKeychain && req.att.ctx.Err() == nil {
+		req.replaceSaved = true
 		c.askPasswordThen(req, true, true)
 		return
 	}
@@ -253,14 +256,20 @@ func (c *connector) fail(req connectRequest, err error) {
 	})
 }
 
-// persist stores the password (if the dialog asked for it) and, after trust on first use, the
+// persist stores the password (if the dialog asked for it) or removes a rejected saved one (if
+// the dialog replaced it without "Save password") and, after trust on first use, the
 // fingerprint of a favorite. It runs on the connect goroutine; all failures are joined into
 // one error. Without a favorite nothing goes into the keychain (no orphaned entries).
 func (c *connector) persist(req connectRequest, s *session.Session) error {
 	host, user := req.cfg.Host, req.cfg.Username
 	var errs []error
-	if req.savePassword && !req.fromKeychain {
+	switch {
+	case req.savePassword && !req.fromKeychain:
 		if err := c.keys.Set(host, user, req.cfg.Password); err != nil {
+			errs = append(errs, &favorites.KeychainError{Err: err})
+		}
+	case req.replaceSaved && !req.fromKeychain:
+		if err := c.keys.Delete(host, user); err != nil && !errors.Is(err, keychain.ErrNotFound) {
 			errs = append(errs, &favorites.KeychainError{Err: err})
 		}
 	}

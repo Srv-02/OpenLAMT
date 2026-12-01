@@ -408,7 +408,7 @@ func TestListShowsFavoritesAndDoubleTapConnects(t *testing.T) {
 	}
 	// Connect in the header connects the selected favorite as well.
 	test.Tap(other)
-	s.conn.askPassword = func(_, _ string, _ bool, answer func(string, bool, bool)) { answer("secret-2", false, true) }
+	s.conn.askPassword = func(_, _ string, _, _ bool, answer func(string, bool, bool)) { answer("secret-2", false, true) }
 	test.Tap(s.connectBtn)
 	cfg = h.waitCfg(t)
 	h.waitEnded(t)

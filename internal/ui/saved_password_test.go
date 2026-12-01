@@ -56,7 +56,7 @@ func TestConnectWithSavePasswordUpdatesDetail(t *testing.T) {
 	if s.values["password"].Text != "Not saved" {
 		t.Fatal("precondition")
 	}
-	s.conn.askPassword = func(_, _ string, offerSave bool, answer func(string, bool, bool)) {
+	s.conn.askPassword = func(_, _ string, offerSave, _ bool, answer func(string, bool, bool)) {
 		if !offerSave {
 			t.Error("save not offered")
 		}
@@ -98,7 +98,7 @@ func TestCancelAfterPersistRefreshesSavedState(t *testing.T) {
 		answer(err == nil && pw != "")
 		signal(looked)
 	}
-	s.conn.askPassword = func(_, _ string, _ bool, answer func(string, bool, bool)) { answer("secret-1", true, true) }
+	s.conn.askPassword = func(_, _ string, _, _ bool, answer func(string, bool, bool)) { answer("secret-1", true, true) }
 	test.Tap(s.connectBtn)
 	// the refresh after the cancelled attempt (the channel orders the reads below)
 	if _, ok := takeWithin(looked, uiTimeout); !ok {

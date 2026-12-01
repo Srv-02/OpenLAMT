@@ -29,8 +29,8 @@ type opened struct {
 }
 
 type askArgs struct {
-	host, user string
-	offerSave  bool
+	host, user             string
+	offerSave, saveChecked bool
 }
 
 type harness struct {
@@ -60,8 +60,8 @@ func newHarness(t *testing.T) *harness {
 	h.c.onOpened = func(s *session.Session, st amt.Status, name string) { hook(t, h.opened, opened{s, st, name}) }
 	h.c.onError = func(err error) { hook(t, h.errs, err) }
 	h.c.onDone = func(host, _ string) { hook(t, h.done, host) }
-	h.c.askPassword = func(host, user string, offerSave bool, answer func(string, bool, bool)) {
-		hook(t, h.asked, askArgs{host, user, offerSave})
+	h.c.askPassword = func(host, user string, offerSave, saveChecked bool, answer func(string, bool, bool)) {
+		hook(t, h.asked, askArgs{host, user, offerSave, saveChecked})
 		if h.passwordAnswer != nil {
 			answer(h.passwordAnswer())
 		}
@@ -284,7 +284,8 @@ func TestConnectAsksPasswordWhenNotStored(t *testing.T) {
 	h.passwordAnswer = func() (string, bool, bool) { return "typed-1", true, true }
 	h.c.start(connectRequest{cfg: amt.Config{Host: "device.example.com", Username: "admin", UseTLS: true}})
 	o := h.waitOpened(t)
-	if a := take(t, h.asked); a.host != "device.example.com" || a.user != "admin" || !a.offerSave {
+	// No saved password: "Save password" is offered but starts unchecked (#236).
+	if a := take(t, h.asked); a.host != "device.example.com" || a.user != "admin" || !a.offerSave || a.saveChecked {
 		t.Fatalf("%+v", a)
 	}
 	if o.name != "device.example.com" || o.s.Config().Password != "typed-1" {
@@ -340,6 +341,10 @@ func TestConnectStalePasswordAsksAgain(t *testing.T) {
 	o := h.waitOpened(t)
 	if len(h.asked) != 1 {
 		t.Fatalf("asked %d times", len(h.asked))
+	}
+	// The password was saved: "Save password" starts checked, the new one replaces it.
+	if a := take(t, h.asked); !a.offerSave || !a.saveChecked {
+		t.Fatalf("%+v", a)
 	}
 	if o.s.Config().Password != "new-1" {
 		t.Fatal("session uses old password")

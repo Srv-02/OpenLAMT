@@ -51,8 +51,8 @@ type connector struct {
 	// onPasswordSaved: "Save password" was used; called before onOpened, also when the attempt was cancelled meanwhile.
 	onPasswordSaved func(host, user string)
 
-	// Dialogs, replaced in tests.
-	askPassword func(host, user string, offerSave bool, answer func(password string, save, ok bool))
+	// Dialogs, replaced in tests. saveChecked is the initial state of "Save password".
+	askPassword func(host, user string, offerSave, saveChecked bool, answer func(password string, save, ok bool))
 	askTrust    func(host, fp string, remembered bool, answer func(bool)) // remembered: a favorite stores the pin
 }
 
@@ -60,8 +60,8 @@ func newConnector(parent fyne.Window, mgr *favorites.Manager, keys keychain.Stor
 	c := &connector{mgr: mgr, keys: keys, connect: connect, attempts: map[string]*attempt{},
 		onOpened: func(*session.Session, amt.Status, string) {}, onDone: func(string, string) {}}
 	c.onError = func(err error) { showError(parent, err) }
-	c.askPassword = func(host, user string, offerSave bool, answer func(string, bool, bool)) {
-		showPasswordDialog(parent, host, user, offerSave, answer)
+	c.askPassword = func(host, user string, offerSave, saveChecked bool, answer func(string, bool, bool)) {
+		showPasswordDialog(parent, host, user, offerSave, saveChecked, answer)
 	}
 	c.askTrust = func(host, fp string, remembered bool, answer func(bool)) {
 		showTrustDialog(parent, host, fp, remembered, answer)
@@ -170,19 +170,21 @@ func (c *connector) prepare(req connectRequest) {
 		}
 	}
 	if req.cfg.Password == "" {
-		c.askPasswordThen(req, req.isFavorite)
+		// No saved password: saving it stays the user's choice, so "Save password" starts unchecked.
+		c.askPasswordThen(req, req.isFavorite, false)
 		return
 	}
 	c.dial(req)
 }
 
 // askPasswordThen shows the password dialog on the Fyne thread and dials with the answer.
-func (c *connector) askPasswordThen(req connectRequest, offerSave bool) {
+// offerSave shows "Save password", saveChecked is its initial state.
+func (c *connector) askPasswordThen(req connectRequest, offerSave, saveChecked bool) {
 	fyne.Do(func() {
 		if req.att.ctx.Err() != nil { // cancelled while the lookup ran
 			return
 		}
-		c.askPassword(req.cfg.Host, req.cfg.Username, offerSave, func(pw string, save, ok bool) {
+		c.askPassword(req.cfg.Host, req.cfg.Username, offerSave, saveChecked, func(pw string, save, ok bool) {
 			if !ok {
 				c.finish(req)
 				return
@@ -233,10 +235,11 @@ func (c *connector) dial(req connectRequest) {
 	})
 }
 
-// fail reports a failed attempt on the Fyne thread. A stale keychain password is asked once more.
+// fail reports a failed attempt on the Fyne thread. A stale keychain password is asked once
+// more, with "Save password" checked: the new password replaces the saved one.
 func (c *connector) fail(req connectRequest, err error) {
 	if errors.Is(err, session.ErrAuth) && req.fromKeychain && req.att.ctx.Err() == nil {
-		c.askPasswordThen(req, true)
+		c.askPasswordThen(req, true, true)
 		return
 	}
 	fyne.Do(func() {

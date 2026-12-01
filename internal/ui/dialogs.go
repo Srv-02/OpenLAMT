@@ -68,7 +68,8 @@ func showMismatchDialog(parent fyne.Window, mm *amt.FingerprintMismatchError) {
 }
 
 // showPasswordDialog asks for the password of user@host; Enter in the field connects.
-func showPasswordDialog(parent fyne.Window, host, user string, offerSave bool, answer func(string, bool, bool)) {
+// offerSave shows "Save password", saveChecked is its initial state.
+func showPasswordDialog(parent fyne.Window, host, user string, offerSave, saveChecked bool, answer func(string, bool, bool)) {
 	var pw *dialogEntry
 	var save *dialogCheck
 	showPanel(parent, panelSpec{
@@ -79,7 +80,7 @@ func showPasswordDialog(parent fyne.Window, host, user string, offerSave bool, a
 		onCancel: func() { answer(pw.Text, offerSave && save.Checked, false) },
 	}, func(p *panel) []fyne.CanvasObject {
 		pw = p.newEntry(true)
-		save = p.newCheck(lang.L("Save password"), offerSave)
+		save = p.newCheck(lang.L("Save password"), saveChecked)
 		p.focus = pw
 		body := []fyne.CanvasObject{container.NewBorder(nil, nil, widget.NewLabel(lang.L("Password")), nil, pw)}
 		if offerSave {

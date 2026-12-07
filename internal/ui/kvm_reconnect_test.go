@@ -190,7 +190,7 @@ func TestKVMCloseWindowDuringReconnectFreesView(t *testing.T) {
 // last image stays. The choice is stored with the favorite. AMT asking for the consent code
 // again is answered through the normal dialog.
 func TestKVMQualitySwitchReconnects(t *testing.T) {
-	setWakeRepeat(t, 10*time.Millisecond)
+	setWakePlan(t, 10*time.Millisecond)
 	dev := &sessionFake{}
 	h := newKVMDevice(t, dev, kvmtest.Options{})
 	store := &fakeLayouts{fav: &favorites.Favorite{Host: "device.example.com", Username: "admin"}}
@@ -203,7 +203,7 @@ func TestKVMQualitySwitchReconnects(t *testing.T) {
 	tapKVM(h.d)
 	opened := next(t, snaps)
 	recv(t, h.frames)
-	waitInput(t, h.srv, 4) // the two wake keys of "Connect KVM"
+	waitInput(t, h.srv, 4) // the two wake keys of "Connect KVM" (a picture: no more)
 
 	choose := func(q kvm.Quality) kvmSnap {
 		t.Helper()

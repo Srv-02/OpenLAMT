@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Srv-02/openlamt/internal/redir"
@@ -58,6 +59,9 @@ type Client struct {
 
 	inMu    sync.Mutex     // input.go: makes pressed-state change and write one step; taken before mu and wmu
 	pressed map[Key]uint32 // used by input.go, guarded by inMu
+	// userInput is set by the first key press or button of the user (input.go, UserInput),
+	// under inMu, so the wake keys see it before they send.
+	userInput atomic.Bool
 }
 
 // Dial connects, authenticates, completes the RFB handshake and continues like MeshCommander

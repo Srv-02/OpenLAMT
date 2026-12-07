@@ -64,7 +64,7 @@ func TestPowerCycleResumesKVM(t *testing.T) {
 		t.Fatalf("precondition: low quality session, got %v", c)
 	}
 	var woke atomic.Int32
-	h.d.wake = func(*kvm.Client, time.Duration) { woke.Add(1) }
+	h.d.wake = func(*kvm.Client, kvm.WakePlan) { woke.Add(1) }
 	start := time.Now()
 	h.d.execute(amt.PowerCycle)
 	recv(t, h.actionDone)

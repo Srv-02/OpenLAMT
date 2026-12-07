@@ -31,6 +31,7 @@ type deviceInfo struct {
 	Username          string   `json:"username"`
 	TLS               bool     `json:"tls"`
 	CertificatePinned bool     `json:"certificate_pinned" jsonschema:"TLS only: the certificate is trusted (pinned with openlamt-mcp trust or, unless certificates.pin_file is on, in the OpenLAMT app); without a pin a TLS device is refused"`
+	LegacyEncryption  bool     `json:"legacy_encryption,omitempty" jsonschema:"TLS only: a person allowed legacy encryption for this device, whose old firmware supports nothing newer"`
 	PasswordStored    bool     `json:"password_stored" jsonschema:"a password is in the system keychain"`
 	PasswordFound     bool     `json:"password_found" jsonschema:"the server finds a password for the device (keychain, password command or, if allowed, environment); without one the device cannot be used"`
 	PasswordSource    string   `json:"password_source,omitempty" jsonschema:"where the password comes from: keychain, command or environment"`
@@ -57,7 +58,7 @@ func (s *server) listDevices(ctx context.Context, _ *mcp.CallToolRequest, _ stru
 		if !s.cfg.DeviceAllowed(name) {
 			continue
 		}
-		d := deviceInfo{Name: name, Host: f.Host, Username: f.Username, TLS: f.UseTLS}
+		d := deviceInfo{Name: name, Host: f.Host, Username: f.Username, TLS: f.UseTLS, LegacyEncryption: f.UseTLS && f.LegacyEncryption}
 		_, source, err := s.pws.lookup(ctx, f)
 		if ctx.Err() != nil {
 			return nil, listDevicesOutput{}, ctx.Err()

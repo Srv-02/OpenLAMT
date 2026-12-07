@@ -24,6 +24,7 @@ type connectRequest struct {
 	fromKeychain bool       // set by prepare: password came from the keychain
 	replaceSaved bool       // set by fail: the keychain password was rejected and is asked again
 	tofu         bool       // set by dial: cfg.Fingerprint was confirmed in this flow, not yet stored
+	legacy       bool       // set by dial: legacy encryption was allowed in this flow, not yet stored
 	att          *attempt   // set by start
 }
 
@@ -51,10 +52,17 @@ type connector struct {
 	onDone   func(host, user string) // end of an attempt, after onOpened or the error, or at cancel
 	// onPasswordSaved: the saved password was stored or removed; called before onOpened, also when the attempt was cancelled meanwhile.
 	onPasswordSaved func(host, user string)
+	// onFavoriteChanged: the favorite's consent to legacy encryption was written; called like
+	// onPasswordSaved, so the start window reloads the favorites.
+	onFavoriteChanged func()
 
 	// Dialogs, replaced in tests. saveChecked is the initial state of "Save password".
 	askPassword func(host, user string, offerSave, saveChecked bool, answer func(password string, save, ok bool))
 	askTrust    func(host, fp string, remembered bool, answer func(bool)) // remembered: a favorite stores the pin
+	// askTrustLegacy is askTrust for a device that only supports legacy encryption: yes allows it too.
+	askTrustLegacy func(host, fp string, remembered bool, info amt.LegacyInfo, answer func(bool))
+	// askLegacy asks whether to allow legacy encryption for the favorite name with a pinned certificate.
+	askLegacy func(name string, info amt.LegacyInfo, answer func(bool))
 }
 
 func newConnector(parent fyne.Window, mgr *favorites.Manager, keys keychain.Store, connect session.ConnectFunc) *connector {
@@ -66,6 +74,12 @@ func newConnector(parent fyne.Window, mgr *favorites.Manager, keys keychain.Stor
 	}
 	c.askTrust = func(host, fp string, remembered bool, answer func(bool)) {
 		showTrustDialog(parent, host, fp, remembered, answer)
+	}
+	c.askTrustLegacy = func(host, fp string, remembered bool, info amt.LegacyInfo, answer func(bool)) {
+		showTrustLegacyDialog(parent, host, fp, remembered, info, answer)
+	}
+	c.askLegacy = func(name string, info amt.LegacyInfo, answer func(bool)) {
+		showLegacyDialog(parent, name, info, answer)
 	}
 	return c
 }
@@ -144,18 +158,20 @@ func (c *connector) cancelAll() {
 	}
 }
 
-// prepare runs on a goroutine: favorites lookup, pinned fingerprint, stored password.
-// Pins exist only for favorites, so only a favorite looks one up; a favorite whose pin cannot
-// be read is refused (never downgraded to trust on first use), an unknown host asks the user.
+// prepare runs on a goroutine: favorites lookup, pinned fingerprint, consent to legacy
+// encryption, stored password. Pins exist only for favorites, so only a favorite looks one up;
+// a favorite whose pin cannot be read is refused (never downgraded to trust on first use), an
+// unknown host asks the user.
 func (c *connector) prepare(req connectRequest) {
 	host, user := req.cfg.Host, req.cfg.Username
-	_, found, err := c.mgr.Find(host, user)
+	fav, found, err := c.mgr.Find(host, user)
 	if err != nil {
 		c.fail(req, err)
 		return
 	}
 	req.isFavorite = found
 	if req.cfg.UseTLS && req.isFavorite {
+		req.cfg.LegacyEncryption = fav.LegacyEncryption // counts only with the pin (amt.Connect)
 		switch stored, err := c.keys.GetFingerprint(host, user); {
 		case err == nil:
 			req.cfg.Fingerprint = stored
@@ -198,9 +214,17 @@ func (c *connector) askPasswordThen(req connectRequest, offerSave, saveChecked b
 
 // dial runs on a goroutine; the trust prompt blocks it until the user answers.
 func (c *connector) dial(req connectRequest) {
-	// Only a favorite stores the pin (persist); the dialog says so.
+	// Only a favorite stores the pin and the consent to legacy encryption (persist); the dialogs say so.
 	ask := func(host, fp string, answer func(bool)) { c.askTrust(host, fp, req.isFavorite, answer) }
-	tp := &trustPrompt{ask: ask, ctx: req.att.ctx}
+	name := req.name
+	if name == "" {
+		name = req.cfg.Host
+	}
+	tp := &trustPrompt{ask: ask, ctx: req.att.ctx,
+		askTrustLegacy: func(host, fp string, info amt.LegacyInfo, answer func(bool)) {
+			c.askTrustLegacy(host, fp, req.isFavorite, info, answer)
+		},
+		askLegacy: func(info amt.LegacyInfo, answer func(bool)) { c.askLegacy(name, info, answer) }}
 	s, st, err := session.Open(req.att.ctx, req.cfg, tp, c.connect)
 	if err != nil {
 		if errors.Is(err, session.ErrAuth) && tp.confirmed != "" && req.cfg.Fingerprint == "" {
@@ -208,21 +232,27 @@ func (c *connector) dial(req connectRequest) {
 			// instead of asking again. A changed certificate still fails with a mismatch.
 			req.cfg.Fingerprint, req.tofu = tp.confirmed, true
 		}
+		if errors.Is(err, session.ErrAuth) && tp.legacy {
+			// Likewise the consent to legacy encryption: the retry uses it without asking again.
+			req.cfg.LegacyEncryption, req.legacy = true, true
+		}
 		c.fail(req, err)
 		return
 	}
+	req.legacy = req.legacy || tp.legacy
 	var perr error
+	favChanged := false
 	if req.isFavorite && req.att.ctx.Err() == nil {
 		perr = c.persist(req, s)
-	}
-	name := req.name
-	if name == "" {
-		name = req.cfg.Host
+		favChanged = req.legacy && s.Config().LegacyEncryption
 	}
 	changed := req.isFavorite && !req.fromKeychain && (req.savePassword || req.replaceSaved)
 	fyne.Do(func() {
 		if changed && c.onPasswordSaved != nil { // also after a cancel: the keychain changed either way
 			c.onPasswordSaved(req.cfg.Host, req.cfg.Username)
+		}
+		if favChanged && c.onFavoriteChanged != nil {
+			c.onFavoriteChanged()
 		}
 		if !c.take(req) { // cancelled: the user no longer expects a window
 			s.Close()
@@ -258,8 +288,13 @@ func (c *connector) fail(req connectRequest, err error) {
 
 // persist stores the password (if the dialog asked for it) or removes a rejected saved one (if
 // the dialog replaced it without "Save password") and, after trust on first use, the
-// fingerprint of a favorite. It runs on the connect goroutine; all failures are joined into
-// one error. Without a favorite nothing goes into the keychain (no orphaned entries).
+// fingerprint of a favorite, and the consent to legacy encryption given while connecting. It
+// runs on the connect goroutine; all failures are joined into one error. Without a favorite
+// nothing goes into the keychain (no orphaned entries).
+//
+// Pin and consent are stored together or not at all: the consent counts only with a pin, so it
+// is written first, and a pin that cannot be written takes the consent back; a consent that
+// cannot be written stores no pin either.
 func (c *connector) persist(req connectRequest, s *session.Session) error {
 	host, user := req.cfg.Host, req.cfg.Username
 	var errs []error
@@ -273,36 +308,76 @@ func (c *connector) persist(req connectRequest, s *session.Session) error {
 			errs = append(errs, &favorites.KeychainError{Err: err})
 		}
 	}
+	legacy := req.legacy && s.Config().LegacyEncryption
+	if legacy {
+		if err := c.mgr.SetLegacyEncryption(host, user, true); err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+	}
 	if req.cfg.UseTLS && (req.cfg.Fingerprint == "" || req.tofu) && s.Fingerprint() != "" { // trust on first use happened
 		if err := c.keys.SetFingerprint(host, user, s.Fingerprint()); err != nil {
 			errs = append(errs, &favorites.KeychainError{Err: err})
+			if legacy {
+				errs = append(errs, c.mgr.SetLegacyEncryption(host, user, false))
+			}
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// trustPrompt implements amt.TrustPrompt: ConfirmFingerprint runs on the connect goroutine,
-// shows the dialog on the Fyne thread and blocks until the user answers.
+// trustPrompt implements amt.TrustPrompt and amt.LegacyPrompt: its methods run on the connect
+// goroutine, show the dialog on the Fyne thread and block until the user answers.
 // A cancelled attempt answers "no" without showing the dialog.
 type trustPrompt struct {
-	ask func(host, fp string, answer func(bool))
-	ctx context.Context // nil = never cancelled
+	ask            func(host, fp string, answer func(bool))
+	askTrustLegacy func(host, fp string, info amt.LegacyInfo, answer func(bool)) // nil: never allowed
+	askLegacy      func(info amt.LegacyInfo, answer func(bool))                  // nil: never allowed
+	ctx            context.Context                                               // nil = never cancelled
 
-	confirmed string // fingerprint the user accepted; written on the connect goroutine only
+	// Written on the connect goroutine only.
+	confirmed string // fingerprint the user accepted
+	legacy    bool   // the user allowed legacy encryption
 }
 
-func (p *trustPrompt) ConfirmFingerprint(host, fp string) (bool, error) {
+var _ amt.LegacyPrompt = (*trustPrompt)(nil)
+
+// wait shows a dialog through show on the Fyne thread and returns the answer.
+func (p *trustPrompt) wait(show func(answer func(bool))) bool {
 	ch := make(chan bool, 1)
 	fyne.Do(func() {
 		if p.ctx != nil && p.ctx.Err() != nil {
 			ch <- false
 			return
 		}
-		p.ask(host, fp, func(ok bool) { ch <- ok })
+		show(func(ok bool) { ch <- ok })
 	})
-	ok := <-ch
+	return <-ch
+}
+
+func (p *trustPrompt) ConfirmFingerprint(host, fp string) (bool, error) {
+	ok := p.wait(func(answer func(bool)) { p.ask(host, fp, answer) })
 	if ok {
 		p.confirmed = fp
 	}
+	return ok, nil
+}
+
+func (p *trustPrompt) ConfirmTrustLegacy(host, fp string, info amt.LegacyInfo) (bool, error) {
+	if p.askTrustLegacy == nil {
+		return false, nil
+	}
+	ok := p.wait(func(answer func(bool)) { p.askTrustLegacy(host, fp, info, answer) })
+	if ok {
+		p.confirmed, p.legacy = fp, true
+	}
+	return ok, nil
+}
+
+func (p *trustPrompt) ConfirmLegacy(_ string, info amt.LegacyInfo) (bool, error) {
+	if p.askLegacy == nil {
+		return false, nil
+	}
+	ok := p.wait(func(answer func(bool)) { p.askLegacy(info, answer) })
+	p.legacy = p.legacy || ok
 	return ok, nil
 }

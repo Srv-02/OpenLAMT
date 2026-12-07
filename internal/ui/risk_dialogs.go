@@ -239,15 +239,24 @@ const (
 // warningBox is the red (danger) or orange warning box: triangle and text, a semibold first
 // sentence (bold, may be empty) and the rest. It returns the box and its background.
 func warningBox(danger bool, bold, rest string) (fyne.CanvasObject, *canvas.Rectangle) {
-	fill, border, text, variant := style.ColorNameWarningSurface, style.ColorNameWarningBorder, style.ColorNameWarningText, icons.WarningText
+	text := style.ColorNameWarningText
 	if danger {
-		fill, border, text, variant = style.ColorNameDangerSurface, style.ColorNameDangerBoxBorder, style.ColorNameDangerBoxText, icons.DangerText
+		text = style.ColorNameDangerBoxText
 	}
 	var segs []*widget.TextSegment
 	if bold != "" {
 		segs = append(segs, textSeg(bold+" ", text, true))
 	}
 	segs = append(segs, textSeg(rest, text, false))
+	return warningBoxSegs(danger, segs...)
+}
+
+// warningBoxSegs is warningBox with the text given as segments (in the box's text color).
+func warningBoxSegs(danger bool, segs ...*widget.TextSegment) (fyne.CanvasObject, *canvas.Rectangle) {
+	fill, border, variant := style.ColorNameWarningSurface, style.ColorNameWarningBorder, icons.WarningText
+	if danger {
+		fill, border, variant = style.ColorNameDangerSurface, style.ColorNameDangerBoxBorder, icons.DangerText
+	}
 	icon := widgets.NewSymbol(icons.GetStroke(icons.Warning, variant, warnStroke), warnIconSize)
 	// the rich text has the theme's inner padding around its text; the icon follows its first line
 	pad := theme.InnerPadding()

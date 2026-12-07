@@ -102,6 +102,10 @@ func messagesFor(c client.WSMan) wsman.Messages {
 // Fingerprint returns the pinned certificate fingerprint this device was created with.
 func (d *Device) Fingerprint() string { return d.fingerprint }
 
+// LegacyEncryption reports whether the connection allows legacy encryption: the stored consent
+// or the one given while connecting.
+func (d *Device) LegacyEncryption() bool { return d.cfg.UseTLS && d.cfg.LegacyEncryption }
+
 // Status reads power state, AMT version and control mode. A part whose first request (Enumerate
 // or Get) the device refuses with a SOAP fault (HTTP 400, see coreClassDenied) is reported in
 // Denied instead of failing: such an answer only goes to an authenticated sender, so a limited

@@ -388,7 +388,7 @@ func (d *Device) presents(pin string) bool {
 	for {
 		time.Sleep(tlsSettleDelay)
 		ctx, cancel := context.WithTimeout(context.Background(), ConnectTimeout)
-		fp, err := fetchFingerprint(ctx, d.cfg.Address(), d.cfg.dialContext)
+		fp, err := fetchFingerprint(ctx, d.cfg.Address(), d.cfg.LegacyEncryption, d.cfg.dialContext)
 		cancel()
 		if err == nil && fp == pin {
 			return true

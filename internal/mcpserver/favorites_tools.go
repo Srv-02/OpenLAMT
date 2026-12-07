@@ -381,7 +381,14 @@ func (s *server) addFavorite(ctx context.Context, req *mcp.CallToolRequest, in a
 		pinned = err == nil && pin != ""
 	}
 	if fav.UseTLS && !pinned && canAsk(req) {
-		if fp, err = s.fetchFP(ctx, host); err != nil {
+		var le *amt.LegacyRequiredError
+		if fp, err = s.fetchFP(ctx, host); errors.As(err, &le) {
+			// The MCP client never asks about legacy encryption: a person does that in a terminal.
+			fp = ""
+			notes = append(notes, fmt.Sprintf("The device only supports legacy encryption (%s). A person runs %s in a terminal on "+
+				"this computer to check its certificate and allow legacy encryption; the MCP server never allows it by itself.",
+				le.Info.Connection(), commandLine("trust", name)))
+		} else if err != nil {
 			fp = ""
 			notes = append(notes, "Could not read the certificate of the device: "+explain(err))
 		}

@@ -201,7 +201,8 @@ func (s *server) offError(err error, tool string) error {
 // or IDE-R open finds it off.
 func (s *server) openFavEnable(ctx context.Context, fav favorites.Favorite, enable grant) (*session.Session, amt.Status, []string, error) {
 	name := fav.DisplayName()
-	cfg := amt.Config{Host: fav.Host, Username: fav.Username, UseTLS: fav.UseTLS}
+	// The consent to legacy encryption comes from the favorite only: the MCP server never gives it.
+	cfg := amt.Config{Host: fav.Host, Username: fav.Username, UseTLS: fav.UseTLS, LegacyEncryption: fav.LegacyEncryption}
 	var warnings []string
 	if fav.UseTLS {
 		fp, err := s.keys.GetFingerprint(fav.Host, fav.Username)
@@ -230,8 +231,20 @@ func (s *server) openFavEnable(ctx context.Context, fav favorites.Favorite, enab
 	cfg.NeverEnable = enable == grantNone
 	cfg.NeverEnableListener = enable == grantFeature
 	sess, st, err := session.Open(ctx, cfg, nil, s.connect)
+	var le *amt.LegacyRequiredError
+	if errors.As(err, &le) {
+		return nil, amt.Status{}, nil, refuse("%s", legacyRefusal(name, le))
+	}
 	if err != nil {
 		return nil, amt.Status{}, nil, err
 	}
 	return sess, st, warnings, nil
+}
+
+// legacyRefusal explains a device that only supports legacy encryption without the person's
+// consent; name is its favorite name ("" if unknown).
+func legacyRefusal(name string, le *amt.LegacyRequiredError) string {
+	return fmt.Sprintf("The device only supports legacy encryption (%s): its firmware is too old for the encryption OpenLAMT uses "+
+		"by default. The MCP server never allows legacy encryption by itself: a person allows it in the OpenLAMT app or runs %s "+
+		"in a terminal on this computer.", le.Info.Connection(), commandLine("trust", name))
 }

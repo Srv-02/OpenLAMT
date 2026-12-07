@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"image/png"
@@ -182,6 +183,13 @@ func seriesManager(t *testing.T, dir string, apply func(fyne.App)) {
 	closeOverlays(s.win)
 	showTrustDialog(s.win, "192.0.2.10", fp, true, func(bool) {})
 	shot("dialog-trust")
+	closeOverlays(s.win)
+	legacy := amt.LegacyInfo{Version: tls.VersionTLS12, CipherSuite: tls.TLS_RSA_WITH_AES_128_GCM_SHA256, AMTVersion: "12.0.95"}
+	showTrustLegacyDialog(s.win, "192.0.2.10", fp, true, legacy, func(bool) {})
+	shot("dialog-trust-legacy")
+	closeOverlays(s.win)
+	showLegacyDialog(s.win, "Lab-Server", legacy, func(bool) {})
+	shot("dialog-legacy")
 	closeOverlays(s.win)
 	showPasswordDialog(s.win, "192.0.2.10", "admin", true, false, func(string, bool, bool) {})
 	shot("dialog-password")

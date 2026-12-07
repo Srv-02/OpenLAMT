@@ -319,7 +319,8 @@ func (p *statusProber) readable(f favorites.Favorite) (amt.Config, bool) {
 	if err != nil || strings.TrimSpace(pin) == "" {
 		return amt.Config{}, false
 	}
-	return amt.Config{Host: f.Host, Username: f.Username, Password: pw, UseTLS: true, Fingerprint: pin}, true
+	// The stored consent to legacy encryption counts; the probe never asks for one (refuseTrust).
+	return amt.Config{Host: f.Host, Username: f.Username, Password: pw, UseTLS: true, Fingerprint: pin, LegacyEncryption: f.LegacyEncryption}, true
 }
 
 // probe reads the status of the readable login cfg once; every failure is the neutral state.

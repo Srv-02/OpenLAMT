@@ -25,7 +25,20 @@ func md5hex(s string) string {
 // newAMTServer serves WS-Man fixtures behind Digest auth (MD5, qop=auth) on 127.0.0.1.
 func newAMTServer(t *testing.T, useTLS bool, user, pass string, routes map[string]string) *httptest.Server {
 	t.Helper()
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := amtHandler(user, pass, routes)
+	var ts *httptest.Server
+	if useTLS {
+		ts = httptest.NewTLSServer(h)
+	} else {
+		ts = httptest.NewServer(h)
+	}
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+// amtHandler is the handler of newAMTServer.
+func amtHandler(user, pass string, routes map[string]string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
 		if auth == "" {
 			// Unquoted algorithm must stay last: the client splits the challenge on `",`.
@@ -68,14 +81,6 @@ func newAMTServer(t *testing.T, useTLS bool, user, pass string, routes map[strin
 		w.WriteHeader(status)
 		_, _ = w.Write(data)
 	})
-	var ts *httptest.Server
-	if useTLS {
-		ts = httptest.NewTLSServer(h)
-	} else {
-		ts = httptest.NewServer(h)
-	}
-	t.Cleanup(ts.Close)
-	return ts
 }
 
 // dialTo redirects every dial to the test server, whatever port the library picks.

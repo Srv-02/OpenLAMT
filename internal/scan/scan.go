@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Srv-02/openlamt/internal/amt"
 )
 
 // The ports of Intel AMT.
@@ -194,7 +196,8 @@ const maxHeaderBytes = 16 << 10
 
 // serverHeader reads the Server header of "GET /" without signing in. Nothing secret is sent,
 // so the certificate of the device is not checked: the scan has no pin yet and only reads a
-// banner.
+// banner. It always offers legacy encryption too, so old firmware that supports nothing newer
+// shows up with its version; a newer device still negotiates current TLS.
 func (s *Scanner) serverHeader(ctx context.Context, a netip.Addr, port int, useTLS bool) string {
 	ctx, cancel := context.WithTimeout(ctx, 2*s.timeout())
 	defer cancel()
@@ -206,7 +209,7 @@ func (s *Scanner) serverHeader(ctx context.Context, a netip.Addr, port int, useT
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(2 * s.timeout()))
 	if useTLS {
-		t := tls.Client(c, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) //nolint:gosec // banner only
+		t := tls.Client(c, amt.LegacyTLSConfig()) // banner only
 		if err := t.HandshakeContext(ctx); err != nil {
 			return ""
 		}

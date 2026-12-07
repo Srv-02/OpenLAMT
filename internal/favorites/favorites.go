@@ -32,6 +32,12 @@ type Favorite struct {
 	// Mouse Wheel" of the Scale menu, as in MeshCommander). Files written before the field
 	// existed load as false.
 	ReverseWheel bool `json:"kvm_reverse_wheel,omitempty"`
+	// LegacyEncryption is the person's consent to legacy encryption (TLS 1.0 and 1.1, RSA key
+	// exchange) for a device whose firmware supports nothing newer (issue #244). It counts only
+	// together with the pinned certificate of the reader (the keychain, or the pin file of
+	// openlamt-mcp): so whoever stores both writes the consent first and the pin last, and a
+	// consent without a pin is asked again with the certificate. Dropping the pin drops it too.
+	LegacyEncryption bool `json:"legacy_encryption,omitempty"`
 }
 
 // Values of Favorite.AutoConnect.

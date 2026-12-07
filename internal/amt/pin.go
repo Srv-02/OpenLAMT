@@ -72,15 +72,26 @@ func pinVerifier(host, expected string) func(cs tls.ConnectionState) error {
 // FetchFingerprint reads the SHA-256 fingerprint (normalized) of the certificate the TLS server
 // at addr ("host:port") presents, within ConnectTimeout. The certificate is only read, never
 // trusted, and nothing is sent but the TLS handshake: the caller shows the fingerprint to a person
-// and pins it after confirmation (trust on first use).
-func FetchFingerprint(ctx context.Context, addr string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, ConnectTimeout)
+// and pins it after confirmation (trust on first use). A device that only supports legacy
+// encryption returns *LegacyRequiredError with the fingerprint and the connection a probe found
+// (that probe also reads the HTTP Server header, without credentials).
+func FetchFingerprint(parent context.Context, addr string) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, ConnectTimeout)
 	defer cancel()
-	return fetchFingerprint(ctx, addr, nil)
+	fp, err := fetchFingerprint(ctx, addr, false, nil)
+	if err == nil {
+		return fp, nil
+	}
+	host, _, _ := net.SplitHostPort(addr)
+	if lfp, info, ok, perr := legacyProbe(parent, addr, host, "", nil, err); perr == nil && ok {
+		return "", &LegacyRequiredError{Host: host, Info: info, Fingerprint: lfp}
+	}
+	return "", err
 }
 
-// fetchFingerprint honours ctx for dial and handshake; callers pass a deadline.
-func fetchFingerprint(ctx context.Context, addr string, dial dialFunc) (string, error) {
+// fetchFingerprint honours ctx for dial and handshake; callers pass a deadline. legacy offers
+// legacy encryption too (see tlsConfig).
+func fetchFingerprint(ctx context.Context, addr string, legacy bool, dial dialFunc) (string, error) {
 	if dial == nil {
 		dial = (&net.Dialer{}).DialContext
 	}
@@ -90,7 +101,7 @@ func fetchFingerprint(ctx context.Context, addr string, dial dialFunc) (string, 
 	}
 	defer conn.Close()
 	// Certificate is only read, never trusted; the caller pins it after confirmation.
-	tc := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12})
+	tc := tls.Client(conn, tlsConfig(legacy))
 	if err := tc.HandshakeContext(ctx); err != nil {
 		return "", err
 	}

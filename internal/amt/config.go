@@ -25,6 +25,10 @@ type Config struct {
 	Password    string
 	UseTLS      bool
 	Fingerprint string // hex SHA-256 of the pinned leaf certificate; empty = not pinned yet
+	// LegacyEncryption allows legacy encryption (TLS 1.0 and 1.1, RSA key exchange) for this
+	// device, as old AMT firmware needs it (see tlsConfig). It counts only together with
+	// Fingerprint; Connect sets it on the device's config when the person allowed it meanwhile.
+	LegacyEncryption bool
 
 	// NeverEnable forbids switching a redirection feature on: OpenKVM, OpenSOL and OpenIDER
 	// fail with *RedirectionOffError instead of writing when the listener, KVM, SOL or IDE-R is

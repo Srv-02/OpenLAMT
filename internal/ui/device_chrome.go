@@ -163,9 +163,15 @@ func (d *DeviceWindow) buildStatusBar() fyne.CanvasObject {
 	left := container.New(layout.NewCustomPaddedHBoxLayout(statusGap), power, d.version, d.mode)
 
 	lock := widgets.NewSymbol(icons.Get(icons.Lock, icons.Secondary), statusLockSize)
-	if d.sess.Config().UseTLS {
+	switch cfg := d.sess.Config(); {
+	case cfg.UseTLS && cfg.LegacyEncryption:
+		// The person allowed legacy encryption for this device (issue #244): lock and text in orange.
+		lock.SetResource(icons.Get(icons.Lock, icons.WarningIcon))
+		d.tls.color = style.ColorNameWarningIcon
+		d.tls.SetText(lang.L("Legacy encryption"))
+	case cfg.UseTLS:
 		d.tls.SetText("TLS")
-	} else {
+	default:
 		lock.Hide()
 		d.tls.SetText(lang.L("No TLS"))
 	}

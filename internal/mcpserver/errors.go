@@ -142,6 +142,7 @@ func explain(err error) string {
 	var (
 		ref *refusal
 		mm  *amt.FingerprintMismatchError
+		le  *amt.LegacyRequiredError
 		ce  *amt.ConsentError
 		pe  *amt.PowerError
 		oe  *net.OpError
@@ -169,6 +170,8 @@ func explain(err error) string {
 		return explain(bms.Err) + " OpenLAMT could not clear the boot options again (" + explain(bms.ClearErr) + "): the next " +
 			"restart of the device may still use them. After boot_from_iso, media_unmount clears the IDE-R boot option; otherwise " +
 			"tell the person, who can clear them in the OpenLAMT app with Boot Options and Hard disk (default order)."
+	case errors.As(err, &le):
+		return legacyRefusal("", le)
 	case errors.Is(err, amt.ErrAsleep):
 		return "The device is asleep (S3). Waking it does not restart it, so the boot option would not apply. Nothing was changed. " +
 			"Wake it with power_action on, wait until device_status reports it on, then call the tool again."

@@ -107,7 +107,8 @@ func subcommand(name string, args []string, configFlag string, stdout, stderr io
 	}
 	d.keys = keys
 	// The manager reads under the favorites lock, so a save by the app at the same time is no problem.
-	fav, err := findFavorite(favorites.NewManager(favorites.NewStore(favPath), d.keys), strings.TrimSpace(fs.Arg(0)))
+	mgr := favorites.NewManager(favorites.NewStore(favPath), d.keys)
+	fav, err := findFavorite(mgr, strings.TrimSpace(fs.Arg(0)))
 	if err != nil {
 		return fail(err)
 	}
@@ -116,7 +117,7 @@ func subcommand(name string, args []string, configFlag string, stdout, stderr io
 	} else {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		err = trustCertificate(ctx, fav, pinPath, stdout, d)
+		err = trustCertificate(ctx, fav, mgr, pinPath, stdout, d)
 	}
 	if err != nil {
 		return fail(err)
@@ -192,11 +193,21 @@ func storePassword(cfg mcpserver.Config, fav favorites.Favorite, stdout io.Write
 	return nil
 }
 
+// legacyStore writes the consent to legacy encryption of a favorite (*favorites.Manager).
+type legacyStore interface {
+	SetLegacyEncryption(host, username string, on bool) error
+}
+
 // trustCertificate reads the certificate of the TLS favorite fav, shows its SHA-256 fingerprint
 // and pins it after the person answered yes: trust on first use, as in the app. A pin that
 // matches is kept; a different one is replaced only after a warning and a yes. pinPath is the pin
 // file with certificates.pin_file, empty for the keychain.
-func trustCertificate(ctx context.Context, fav favorites.Favorite, pinPath string, stdout io.Writer, d deps) error {
+//
+// A device that only supports legacy encryption is shown with its connection, and the same yes
+// allows legacy encryption for the favorite (mgr): with a matching pin that is the only
+// question. Pin and consent are stored together or not at all: the consent counts only with a
+// pin, so it is written first and taken back when the pin cannot be written.
+func trustCertificate(ctx context.Context, fav favorites.Favorite, mgr legacyStore, pinPath string, stdout io.Writer, d deps) error {
 	if !fav.UseTLS {
 		return fmt.Errorf("%q does not use TLS, so there is no certificate to trust; turn TLS on for the favorite first", fav.DisplayName())
 	}
@@ -212,42 +223,114 @@ func trustCertificate(ctx context.Context, fav favorites.Favorite, pinPath strin
 	}
 	fmt.Fprintf(stdout, "Connecting to %s …\n", fav.Host)
 	fp, err := d.fetchFP(ctx, fav.Host)
+	var legacy *amt.LegacyInfo
+	if le := (*amt.LegacyRequiredError)(nil); errors.As(err, &le) {
+		fp, legacy, err = le.Fingerprint, &le.Info, nil
+	}
 	if err != nil {
 		return fmt.Errorf("cannot read the certificate of %s: %v", fav.Host, err)
 	}
-	if pinned != "" {
-		if norm, err := amt.NormalizeFingerprint(pinned); err == nil && norm == fp {
-			fmt.Fprintf(stdout, "The certificate of %q is trusted already (SHA-256):\n%s\n", fav.DisplayName(), fingerprintBlock(fp))
+	norm, _ := amt.NormalizeFingerprint(pinned)
+	same := pinned != "" && norm == fp
+	if same {
+		fmt.Fprintf(stdout, "The certificate of %q is trusted already (SHA-256):\n%s\n", fav.DisplayName(), fingerprintBlock(fp))
+		if legacy == nil || fav.LegacyEncryption {
 			return nil
 		}
+		fmt.Fprintf(stdout, "\n%s\nOpenLAMT no longer uses it by default but can connect anyway. %s\n\n", legacyBlock(*legacy), legacyLoss(*legacy))
+		if err := askYes(d, fmt.Sprintf("Allow legacy encryption for %q? [y/N] ", fav.DisplayName()), "not allowed; nothing was saved"); err != nil {
+			return err
+		}
+		if err := mgr.SetLegacyEncryption(fav.Host, fav.Username, true); err != nil {
+			return fmt.Errorf("cannot save the favorite: %v", err)
+		}
+		fmt.Fprintf(stdout, "Allowed. openlamt-mcp and the OpenLAMT app use legacy encryption for %q from now on.\n", fav.DisplayName())
+		return nil
+	}
+	if pinned != "" {
 		fmt.Fprintf(stdout, "WARNING: the certificate of %s does not match the trusted fingerprint. This may be a man-in-the-middle attack.\n\n"+
 			"Trusted:\n%s\n\nReceived:\n%s\n\n", fav.Host, fingerprintBlock(pinned), fingerprintBlock(fp))
-		fmt.Fprintln(stdout, "Replace the trusted certificate only if you changed the certificate of the device yourself.")
 	} else {
 		fmt.Fprintf(stdout, "The device presents this certificate (SHA-256):\n%s\n\n", fingerprintBlock(fp))
-		fmt.Fprintln(stdout, "If you trust it, OpenLAMT remembers the certificate and refuses the connection if it ever changes.")
+	}
+	if legacy != nil {
+		fmt.Fprintf(stdout, "%s\nOpenLAMT can connect anyway and checks the certificate as usual. %s\n\n", legacyBlock(*legacy), legacyLoss(*legacy))
 	}
 	question := "Trust this certificate? [y/N] "
-	if pinned != "" {
+	switch {
+	case pinned != "":
+		fmt.Fprintln(stdout, "Replace the trusted certificate only if you changed the certificate of the device yourself.")
 		question = "Replace the trusted certificate with the received one? [y/N] "
+		if legacy != nil {
+			question = "Replace the trusted certificate with the received one and allow legacy encryption? [y/N] "
+		}
+	case legacy != nil:
+		fmt.Fprintln(stdout, "If you trust it, OpenLAMT remembers the certificate and the legacy encryption for this device, and refuses the connection if the certificate ever changes.")
+		question = "Trust this certificate and allow legacy encryption? [y/N] "
+	default:
+		fmt.Fprintln(stdout, "If you trust it, OpenLAMT remembers the certificate and refuses the connection if it ever changes.")
 	}
+	if err := askYes(d, question, "not trusted; nothing was saved"); err != nil {
+		return err
+	}
+	if legacy != nil {
+		if err := mgr.SetLegacyEncryption(fav.Host, fav.Username, true); err != nil {
+			return fmt.Errorf("cannot save the favorite (%v); nothing was saved", err)
+		}
+	}
+	if err := d.keys.SetFingerprint(fav.Host, fav.Username, fp); err != nil {
+		if legacy != nil {
+			_ = mgr.SetLegacyEncryption(fav.Host, fav.Username, fav.LegacyEncryption)
+		}
+		return pinError("write", pinPath, err)
+	}
+	if pinPath != "" {
+		also, app := "", ""
+		if legacy != nil {
+			also = " and uses legacy encryption for it"
+			app = " The allowed legacy encryption is saved in the favorite: the app uses it too once it trusts the certificate."
+		}
+		fmt.Fprintf(stdout, "Trusted. openlamt-mcp accepts only this certificate for %q from now on%s. It is saved in %s; "+
+			"the OpenLAMT app keeps its own trusted certificates in the system keychain.%s\n", fav.DisplayName(), also, pinPath, app)
+		return nil
+	}
+	also := ""
+	if legacy != nil {
+		also = " and use legacy encryption for it"
+	}
+	fmt.Fprintf(stdout, "Trusted. openlamt-mcp and the OpenLAMT app accept only this certificate for %q from now on%s.\n", fav.DisplayName(), also)
+	return nil
+}
+
+// askYes asks question in the terminal and returns an error with refused unless the answer is yes.
+func askYes(d deps, question, refused string) error {
 	answer, err := d.term.readLine(question)
 	if err != nil {
 		return err
 	}
 	if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
-		return errors.New("not trusted; nothing was saved")
+		return errors.New(refused)
 	}
-	if err := d.keys.SetFingerprint(fav.Host, fav.Username, fp); err != nil {
-		return pinError("write", pinPath, err)
-	}
-	if pinPath != "" {
-		fmt.Fprintf(stdout, "Trusted. openlamt-mcp accepts only this certificate for %q from now on. It is saved in %s; "+
-			"the OpenLAMT app keeps its own trusted certificates in the system keychain.\n", fav.DisplayName(), pinPath)
-		return nil
-	}
-	fmt.Fprintf(stdout, "Trusted. openlamt-mcp and the OpenLAMT app accept only this certificate for %q from now on.\n", fav.DisplayName())
 	return nil
+}
+
+// legacyBlock describes a device that only supports legacy encryption, as the app's dialog does.
+func legacyBlock(info amt.LegacyInfo) string {
+	b := "This device only supports legacy encryption.\n"
+	if info.AMTVersion != "" {
+		b += "  Device:     Intel AMT " + info.AMTVersion + " (reported by the device)\n"
+	}
+	return b + "  Connection: " + info.Connection() + "\n"
+}
+
+// legacyLoss says what legacy encryption gives up and that the device cannot do better.
+func legacyLoss(info amt.LegacyInfo) string {
+	loss := "The connection has no forward secrecy and uses older ciphers"
+	if info.OldVersion() {
+		loss = "The connection uses an outdated TLS version, has no forward secrecy and uses older ciphers"
+	}
+	return loss + ": someone who records it and later gets the device’s key could read it. " +
+		"The device cannot do better; a firmware update from the maker of the PC or board may help."
 }
 
 // pinError explains a failed read or write (verb) of the trusted fingerprints: of the pin file

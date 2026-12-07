@@ -27,19 +27,22 @@ const IdleConnTimeout = 90 * time.Second
 // fingerprint (ConnectTimeout) and asks prompt once; declining returns ErrTrustDeclined.
 // With a configured pin the server certificate is checked right away (same deadline), so a
 // changed certificate fails here with *FingerprintMismatchError, before any action is confirmed.
-// No WS-Man call is made here.
+// A device that refuses the handshake like old AMT firmware is probed with legacy encryption
+// (see LegacyPrompt); cfg.LegacyEncryption counts only together with a pin. No WS-Man call is
+// made here.
 func Connect(ctx context.Context, cfg Config, prompt TrustPrompt) (*Device, error) {
 	if strings.Contains(cfg.Host, ":") {
 		return nil, ErrIPv6Unsupported
 	}
 
-	fp := ""
+	fp, legacy := "", false
 	if cfg.UseTLS {
 		var err error
-		if fp, err = resolvePin(ctx, cfg, prompt); err != nil {
+		if fp, legacy, err = resolvePin(ctx, cfg, prompt); err != nil {
 			return nil, err
 		}
 	}
+	cfg.LegacyEncryption = legacy
 	dev := &Device{}
 	dev.setClient(cfg, fp)
 	return dev, nil
@@ -55,8 +58,7 @@ func newTransport(cfg Config, fp string) (*http.Transport, *tls.Config) {
 		IdleConnTimeout: IdleConnTimeout}
 	var tlsCfg *tls.Config
 	if cfg.UseTLS {
-		// AMT certificates cannot be checked against system CAs; the pin replaces chain verification.
-		tlsCfg = tlsConfigFor(cfg.Host, fp)
+		tlsCfg = tlsConfigFor(cfg.Host, fp, cfg.LegacyEncryption)
 		transport.TLSClientConfig = tlsCfg
 	}
 	return transport, tlsCfg
@@ -95,46 +97,81 @@ func (d *Device) relogin(cfg Config, fp string) {
 	old.CloseIdleConnections()
 }
 
-// tlsConfigFor is the pinned TLS config Connect uses for WS-Man and OpenKVM for redirection.
-func tlsConfigFor(host, fp string) *tls.Config {
-	return &tls.Config{
-		InsecureSkipVerify: true,
-		MinVersion:         tls.VersionTLS12,
-		VerifyConnection:   pinVerifier(host, fp),
-	}
+// tlsConfigFor is the pinned TLS config Connect uses for WS-Man and OpenKVM, OpenSOL and
+// OpenIDER for redirection; legacy adds legacy encryption (see tlsConfig).
+func tlsConfigFor(host, fp string, legacy bool) *tls.Config {
+	c := tlsConfig(legacy)
+	c.VerifyConnection = pinVerifier(host, fp)
+	return c
 }
 
-// resolvePin returns the normalized pin: the configured one, or the one the user confirms (TOFU).
-func resolvePin(ctx context.Context, cfg Config, prompt TrustPrompt) (string, error) {
+// resolvePin returns the normalized pin: the configured one, or the one the user confirms (TOFU),
+// and whether the connection uses legacy encryption: the stored consent (only with a pin) or the
+// one the user gives now after a probe found a device that only supports it.
+func resolvePin(parent context.Context, cfg Config, prompt TrustPrompt) (string, bool, error) {
 	pinned := strings.TrimSpace(cfg.Fingerprint) != ""
 	var pin string
 	if pinned {
 		var err error
 		if pin, err = NormalizeFingerprint(cfg.Fingerprint); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, ConnectTimeout)
+	legacy := pinned && cfg.LegacyEncryption
+	ctx, cancel := context.WithTimeout(parent, ConnectTimeout)
 	defer cancel()
-	fp, err := fetchFingerprint(ctx, cfg.Address(), cfg.dialContext)
+	fp, err := fetchFingerprint(ctx, cfg.Address(), legacy, cfg.dialContext)
 	if err != nil {
-		return "", err
+		if legacy {
+			return "", false, err
+		}
+		return resolveLegacy(parent, cfg, pin, prompt, err)
 	}
 	if pinned {
 		if fp != pin {
-			return "", &FingerprintMismatchError{Host: cfg.Host, Expected: pin, Actual: fp}
+			return "", false, &FingerprintMismatchError{Host: cfg.Host, Expected: pin, Actual: fp}
 		}
-		return pin, nil
+		return pin, legacy, nil
 	}
 	if prompt == nil {
-		return "", ErrTrustDeclined
+		return "", false, ErrTrustDeclined
 	}
 	ok, err := prompt.ConfirmFingerprint(cfg.Host, fp)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if !ok {
-		return "", ErrTrustDeclined
+		return "", false, ErrTrustDeclined
 	}
-	return fp, nil
+	return fp, false, nil
+}
+
+// resolveLegacy follows a default handshake that failed with herr: when a probe finds a device
+// that only supports legacy encryption, it asks prompt (a LegacyPrompt) whether to allow it, on
+// first contact together with the certificate. Otherwise it returns herr.
+func resolveLegacy(ctx context.Context, cfg Config, pin string, prompt TrustPrompt, herr error) (string, bool, error) {
+	fp, info, ok, err := legacyProbe(ctx, cfg.Address(), cfg.Host, pin, cfg.dialContext, herr)
+	if err != nil {
+		return "", false, err
+	}
+	if !ok {
+		return "", false, herr
+	}
+	lp, can := prompt.(LegacyPrompt)
+	if !can {
+		return "", false, &LegacyRequiredError{Host: cfg.Host, Info: info, Fingerprint: fp}
+	}
+	var yes bool
+	if pin != "" { // the probe checked the pin
+		yes, err = lp.ConfirmLegacy(cfg.Host, info)
+	} else {
+		yes, err = lp.ConfirmTrustLegacy(cfg.Host, fp, info)
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if !yes {
+		return "", false, ErrTrustDeclined
+	}
+	return fp, true, nil
 }

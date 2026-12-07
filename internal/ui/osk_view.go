@@ -111,6 +111,11 @@ func (kb *oskKeyboard) hideTips() {
 // done refreshes the keys after a click and hands the focus back.
 func (kb *oskKeyboard) done() {
 	kb.refresh()
+	kb.handBack()
+}
+
+// handBack gives the focus back after a click on the keyboard.
+func (kb *oskKeyboard) handBack() {
 	if kb.after != nil {
 		kb.after()
 	}
@@ -306,10 +311,16 @@ func (k *oskKey) state() oskStateType {
 // enabled reports whether the key reacts.
 func (k *oskKey) enabled() bool { return k.kb.usable() && !k.spec.off }
 
+// Tapped is the last event of a click. The glfw driver takes the focus from the KVM view at the
+// press and at the release of a click on anything that is not focusable (window.go,
+// processMouseClicked), after MouseDown and MouseUp handed it back, so a modifier hands it back
+// here once more.
 func (k *oskKey) Tapped(*fyne.PointEvent) {
 	if !k.modifier() {
 		k.kb.press(k.spec)
+		return
 	}
+	k.kb.handBack()
 }
 
 // MouseDown and MouseUp drive the modifiers (pointeractionbundle.js): a second press within
@@ -362,12 +373,12 @@ func (k *oskKey) MouseOut() {
 func (k *oskKey) Cursor() desktop.Cursor { return desktop.PointerCursor }
 
 // label and look of the key in the current state.
-func (k *oskKey) face() (text string, look oskLook, dead, empty, small bool) {
+func (k *oskKey) face() (text string, look oskLook, empty, small bool) {
 	sp := k.spec
 	switch sp.kind {
 	case oskChar:
 		l := k.kb.keyLabel(sp)
-		return string(l.Char), oskLookNormal, l.Dead, l.Char == 0, false
+		return string(l.Char), oskLookNormal, l.Char == 0, false
 	case oskMod, oskCaps:
 		switch {
 		case k.kb.model.locked(k.state()):
@@ -375,9 +386,9 @@ func (k *oskKey) face() (text string, look oskLook, dead, empty, small bool) {
 		case k.kb.model.latched(k.state()):
 			look = oskLookLatched
 		}
-		return sp.label, look, false, false, false
+		return sp.label, look, false, false
 	}
-	return sp.label, oskLookNormal, false, false, utf8.RuneCountInString(sp.label) > 3 && sp.w <= 1
+	return sp.label, oskLookNormal, false, utf8.RuneCountInString(sp.label) > 3 && sp.w <= 1
 }
 
 func (k *oskKey) CreateRenderer() fyne.WidgetRenderer {
@@ -441,10 +452,10 @@ func (r *oskKeyRenderer) MinSize() fyne.Size { return fyne.Size{} }
 
 func (r *oskKeyRenderer) Refresh() {
 	k := r.k
-	label, look, dead, empty, small := k.face()
+	label, look, empty, small := k.face()
 	s := r.scale()
 	fill, stroke, fg := style.Color(style.ColorNameKeyCap), style.Color(style.ColorNameKeyBorder), style.Color(theme.ColorNameForeground)
-	bold := dead
+	bold := false
 	switch {
 	case look == oskLookLocked:
 		fill, stroke, fg, bold = style.Color(theme.ColorNamePrimary), style.Color(theme.ColorNamePrimary), style.Color(style.ColorNameWhite), true
@@ -452,9 +463,6 @@ func (r *oskKeyRenderer) Refresh() {
 		fill, stroke, fg, bold = style.Color(style.ColorNameAccentTint), style.Color(style.ColorNameAccentText), style.Color(style.ColorNameAccentText), true
 	case k.hovered && k.enabled():
 		fill, stroke = style.Color(style.ColorNameKeyHover), style.Color(theme.ColorNamePrimary)
-	}
-	if dead && look == oskLookNormal {
-		fg = style.Color(style.ColorNameDeadKey)
 	}
 	if empty && look == oskLookNormal && !k.hovered {
 		fill = color.Transparent
@@ -605,6 +613,10 @@ func newOSKPanel(kb *oskKeyboard, tip *tipper, floating bool, buttons ...*manage
 	return p
 }
 
+// Tapped is a click between the keys: the glfw driver took the focus from the KVM view (see
+// oskKey.Tapped), the panel hands it back.
+func (p *oskPanel) Tapped(*fyne.PointEvent) { p.kb.handBack() }
+
 // remove takes the panel out of its keyboard (its window closed).
 func (p *oskPanel) remove() {
 	for i, q := range p.kb.panels {
@@ -736,13 +748,14 @@ func (r *oskPanelRenderer) Objects() []fyne.CanvasObject {
 
 func (r *oskPanelRenderer) Destroy() {}
 
-// newOSKIconButton is a 26 x 24 symbol button of the keyboard's head, with a tooltip.
-func newOSKIconButton(tip *tipper, icon icons.Name, hint string, fn func()) *managerButton {
+// newOSKIconButton is a 26 x 24 symbol button of the keyboard's head, with a tooltip; hint is
+// read when the pointer enters, so a locked button can say why.
+func newOSKIconButton(tip *tipper, icon icons.Name, hint func() string, fn func()) *managerButton {
 	b := &managerButton{icon: icon, iconSize: 16, size: fyne.NewSize(26, 24)}
 	b.OnTapped = func() { tip.hide(); fn() }
 	b.onHover = func(in bool) {
 		if in {
-			tip.show(b, hint)
+			tip.show(b, hint())
 		} else {
 			tip.hide()
 		}
@@ -750,6 +763,9 @@ func newOSKIconButton(tip *tipper, icon icons.Name, hint string, fn func()) *man
 	b.ExtendBaseWidget(b)
 	return b
 }
+
+// staticHint is a tooltip that does not change.
+func staticHint(text string) func() string { return func() string { return text } }
 
 // oskDockLayout puts the picture above the docked keyboard (objs[1]), which is as high as its
 // width needs; hidden, the picture takes everything.

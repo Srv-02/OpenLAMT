@@ -26,8 +26,10 @@ const (
 type dragBar struct {
 	widget.BaseWidget
 	content fyne.CanvasObject
-	width   float32 // available width, set by barLayout
-	x       float32 // left edge once dragged
+	frame   *fyne.Container // the background; its padding depends on top
+	width   float32         // available width, set by barLayout
+	x       float32         // left edge once dragged
+	top     float32         // distance from the top edge (setTop)
 	moved   bool
 }
 
@@ -42,9 +44,31 @@ func newDragBar(items ...fyne.CanvasObject) *dragBar {
 
 func (b *dragBar) CreateRenderer() fyne.WidgetRenderer {
 	bg := style.BindRect(&canvas.Rectangle{StrokeWidth: 1, CornerRadius: barRadius}, style.ColorNameToolbar, style.ColorNameGroupDivider)
-	// The rectangle reaches above the top edge, so only the lower corners show as rounded.
-	top := container.New(layout.NewCustomPaddedLayout(-barRadius, 0, 0, 0), bg)
-	return widget.NewSimpleRenderer(container.NewStack(top, b.content))
+	b.frame = container.New(b.frameLayout(), bg)
+	return widget.NewSimpleRenderer(container.NewStack(b.frame, b.content))
+}
+
+// frameLayout lets the background reach above the top edge, so only the lower corners show as
+// rounded; below the edge (top > 0) all four corners show.
+func (b *dragBar) frameLayout() fyne.Layout {
+	if b.top > 0 {
+		return layout.NewCustomPaddedLayout(0, 0, 0, 0)
+	}
+	return layout.NewCustomPaddedLayout(-barRadius, 0, 0, 0)
+}
+
+// setTop puts the bar top units below the top edge. On macOS the bar sits below what the system
+// slides down at the top edge in full screen (title bar and menu bar), which would cover it.
+func (b *dragBar) setTop(top float32) {
+	if top == b.top {
+		return
+	}
+	b.top = top
+	if b.frame != nil {
+		b.frame.Layout = b.frameLayout()
+		b.frame.Refresh()
+	}
+	b.place()
 }
 
 // layer returns the container that holds the bar at the top edge.
@@ -53,15 +77,15 @@ func (b *dragBar) layer() *fyne.Container { return container.New(barLayout{b}, b
 // recentre forgets the dragged position; the next place centres the bar again.
 func (b *dragBar) recentre() { b.moved = false; b.place() }
 
-// place sizes the bar to its minimum and puts it on the top edge, centred or at the dragged
-// position, clamped to the available width.
+// place sizes the bar to its minimum and puts it top below the top edge, centred or at the
+// dragged position, clamped to the available width.
 func (b *dragBar) place() {
 	b.Resize(b.MinSize())
 	if !b.moved {
 		b.x = (b.width - b.Size().Width) / 2
 	}
 	b.x = max(0, min(b.x, b.width-b.Size().Width))
-	b.Move(fyne.NewPos(b.x, 0))
+	b.Move(fyne.NewPos(b.x, b.top))
 }
 
 func (b *dragBar) Dragged(e *fyne.DragEvent) {

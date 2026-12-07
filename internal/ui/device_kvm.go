@@ -13,6 +13,7 @@ import (
 	"github.com/Srv-02/openlamt/internal/amt"
 	"github.com/Srv-02/openlamt/internal/kvm"
 	"github.com/Srv-02/openlamt/internal/ui/icons"
+	"github.com/Srv-02/openlamt/internal/ui/oswin"
 	"github.com/Srv-02/openlamt/internal/ui/widgets"
 )
 
@@ -640,6 +641,31 @@ func (d *DeviceWindow) fullScreenAllowed() bool {
 	return d.kvmClient != nil
 }
 
+// barRevealGap is the space between what macOS slides down at the top edge in full screen and
+// the full screen bar below it.
+const barRevealGap float32 = 4
+
+// macRevealFallback is the height of what macOS slides down when it cannot be measured.
+const macRevealFallback float32 = 52
+
+// fullScreenBarTop is the distance of the full screen bar from the top edge: 0, on macOS below
+// the title bar and menu bar that the system slides down over the top of a full screen window
+// when the pointer reaches the edge (they covered the bar there).
+func (d *DeviceWindow) fullScreenBarTop() float32 {
+	if d.goos != "darwin" {
+		return 0
+	}
+	h := d.revealHeight
+	if h == nil {
+		h = func() float32 { return oswin.FullScreenRevealHeight(d.win) }
+	}
+	top := h()
+	if top <= 0 { // not measured: a menu bar of 24 and a title bar of 28 points (macOS 11 and later)
+		top = macRevealFallback
+	}
+	return top + barRevealGap
+}
+
 // setFullScreen shows only the stages with the drag bar on top (every key goes to the remote,
 // so the bar is the way back), or restores the normal content. The bar's switch changes the
 // view in full screen as the toolbar's does in the window.
@@ -648,7 +674,10 @@ func (d *DeviceWindow) setFullScreen(on bool) {
 		return
 	}
 	d.fullScreen = on
+	d.dockForFullScreen()
+	d.syncOSK() // before the switch: the keyboard's window hides while the device window has the focus
 	if on {
+		d.bar.setTop(d.fullScreenBarTop())
 		d.view.setScale(0) // full screen always fits (gesamtdesign: no Scale in the bar)
 		d.stage.RemoveAll()
 		d.win.SetContent(container.NewStack(d.kvmStage, d.consolePane, d.barLayer))

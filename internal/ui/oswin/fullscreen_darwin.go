@@ -52,10 +52,8 @@ import "C"
 
 import "fyne.io/fyne/v2/driver"
 
-// FullScreenPolled is true where FullScreenState answers: the app has to poll it, because macOS
-// enters and leaves full screen without the app (green button, Ctrl+Cmd+F) and Fyne reports
-// neither that nor the title bar.
-const FullScreenPolled = true
+// fullScreenPolled is true: FullScreenState answers here.
+const fullScreenPolled = true
 
 func fullScreenState(ctx any) (bool, float32) {
 	c, ok := ctx.(driver.MacWindowContext)

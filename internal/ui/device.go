@@ -356,7 +356,7 @@ func (d *DeviceWindow) Show() {
 	}
 	d.loadQuality()
 	d.win.Show()
-	if oswin.FullScreenPolled {
+	if oswin.PollsFullScreen(d.win) {
 		d.stopFullScreenPoll = pollFullScreen(d.syncFullScreen)
 	}
 	d.syncOSK() // after the window: the keyboard's own window opens above it

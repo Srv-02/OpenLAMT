@@ -26,11 +26,19 @@ func KeepAbove(tool, owner fyne.Window) {
 	keepAbove(tc, oc)
 }
 
+// PollsFullScreen reports whether the app has to poll FullScreenState for w: on macOS for a
+// window of the system (not a test window), because macOS enters and leaves full screen without
+// the app (green button, Ctrl+Cmd+F) and Fyne reports neither that nor the title bar.
+func PollsFullScreen(w fyne.Window) bool {
+	_, ok := w.(driver.NativeWindow)
+	return ok && fullScreenPolled
+}
+
 // FullScreenState reports whether w is in the system's full screen and how far, in Fyne units
 // of w, the window's title bar reaches down over its content. In full screen macOS hides the
 // title bar and slides it down over the top of the content while the pointer is at the top edge;
 // a title bar that stays shown above the content, as in a normal window, gives 0. Only macOS
-// answers (FullScreenPolled); elsewhere it is false and 0. Call it on the Fyne thread.
+// answers (PollsFullScreen); elsewhere it is false and 0. Call it on the Fyne thread.
 func FullScreenState(w fyne.Window) (full bool, overlap float32) {
 	nw, ok := w.(driver.NativeWindow)
 	if !ok {

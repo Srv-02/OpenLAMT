@@ -59,6 +59,19 @@ func (f *Framebuffer) SnapshotInto(dst *image.RGBA) *image.RGBA {
 	return dst
 }
 
+// black reports whether every pixel is black (alpha ignored); it stops at the first other one.
+func (f *Framebuffer) black() bool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	p := f.img.Pix
+	for i := 0; i+2 < len(p); i += 4 {
+		if p[i]|p[i+1]|p[i+2] != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // resize replaces the screen with a fresh black image.
 func (f *Framebuffer) resize(w, h int) {
 	img := blackImage(w, h)

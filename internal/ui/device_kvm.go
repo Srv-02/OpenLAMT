@@ -344,7 +344,7 @@ func (d *DeviceWindow) kvmOpened(c *kvm.Client, err error) {
 		if resumed {
 			d.resumedClient = c
 		} else if d.wake != nil {
-			go d.wake(c, wakeRepeat) // read here on the UI thread, not in the goroutine
+			go d.wake(c, wakePlan) // read here on the UI thread, not in the goroutine
 		}
 		d.sendPendingCAD() // Ctrl+Alt+Del of the Console view that started this connect
 		if d.onKVMChanged != nil {
@@ -375,29 +375,17 @@ func (d *DeviceWindow) kvmOpened(c *kvm.Client, err error) {
 	}
 }
 
-// wakeRepeat is the pause between the two wake keys. A single F15 right after the first frame
-// (about 0.5 s after connect) was lost once; with a second one 0.5 s later a sleeping host
-// screen showed its content about 2.5 s after "Connect KVM". Variable for tests.
-var wakeRepeat = 500 * time.Millisecond
+// wakePlan is when wakeScreen presses its keys (kvm.DefaultWakePlan). Variable for tests.
+var wakePlan = kvm.DefaultWakePlan()
 
 // wakeScreen wakes a sleeping host screen once the session of a user-initiated connect
-// stands: one F15 right at its first FramebufferUpdate and a second one wakeRepeat later
-// (kvm.Client.WakeScreen: press and release, nothing while a key is held).
+// stands: F15 at its first FramebufferUpdate, repeated until the picture shows the host is
+// awake, then Control once (kvm.Wake). User input stops it, and it ends with the session.
 // Automatic reconnects never call it: AMT drops a black session after about 31 s, so a key on
 // every reconnect would keep the host awake for good and defeat its screen saver and lock. It
 // is no local input and leaves the idle timeout alone.
-func wakeScreen(c *kvm.Client, repeat time.Duration) {
-	if _, err := c.WaitFrame(context.Background(), 0); err != nil { // returns when the session ends
-		return
-	}
-	_ = c.WakeScreen()
-	t := time.NewTimer(repeat)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		_ = c.WakeScreen()
-	case <-c.Done():
-	}
+func wakeScreen(c *kvm.Client, p kvm.WakePlan) {
+	kvm.Wake(context.Background(), c, p) // ends with the session: Wake watches c.Done()
 }
 
 // disconnectKVM cancels a pending connect (dial or consent dialog) and closes a running

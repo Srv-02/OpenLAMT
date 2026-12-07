@@ -145,17 +145,17 @@ type DeviceWindow struct {
 	kvmStatus                    *statusText // transient KVM message; empty shows the plain state
 	bar                          *dragBar
 	barLayer                     *fyne.Container
-	kvmClient                    *kvm.Client                      // running session or nil
-	kvmCancel                    context.CancelFunc               // pending connect (dial or consent) or nil
-	kvmBusy                      bool                             // connect in progress
-	kvmReconnecting              bool                             // AMT dropped the session, reconnect pending (kvmClient nil)
-	qualitySwitch                *kvm.Client                      // session closed for a new quality; kvmEnded reconnects
-	idleTimer                    *time.Timer                      // ends the KVM session without input; nil = never
-	idleAfter                    time.Duration                    // timeout of idleTimer
-	idleExpired                  time.Duration                    // set when idleTimer ended the session, for the status
-	idleTimeout                  func() time.Duration             // test hook; nil = settings
-	wake                         func(*kvm.Client, time.Duration) // wakeScreen; nil in most tests (no extra key messages)
-	lastInput                    time.Time                        // last local input (touchIdle)
+	kvmClient                    *kvm.Client                     // running session or nil
+	kvmCancel                    context.CancelFunc              // pending connect (dial or consent) or nil
+	kvmBusy                      bool                            // connect in progress
+	kvmReconnecting              bool                            // AMT dropped the session, reconnect pending (kvmClient nil)
+	qualitySwitch                *kvm.Client                     // session closed for a new quality; kvmEnded reconnects
+	idleTimer                    *time.Timer                     // ends the KVM session without input; nil = never
+	idleAfter                    time.Duration                   // timeout of idleTimer
+	idleExpired                  time.Duration                   // set when idleTimer ended the session, for the status
+	idleTimeout                  func() time.Duration            // test hook; nil = settings
+	wake                         func(*kvm.Client, kvm.WakePlan) // wakeScreen; nil in most tests (no extra key messages)
+	lastInput                    time.Time                       // last local input (touchIdle)
 	fullScreen                   bool
 	askConsent                   func(answer func(code string, ok bool)) (hide func()) // dialog; replaced in tests
 	onTypeClipboard              func()                                                // "Type clipboard" dialog (type_clipboard.go); nil keeps the buttons disabled

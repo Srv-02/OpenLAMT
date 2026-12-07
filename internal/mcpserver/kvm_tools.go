@@ -23,8 +23,8 @@ import (
 var (
 	// firstFrameWait bounds the wait for the first picture of a new session.
 	firstFrameWait = 5 * time.Second
-	// wakeRepeat is the pause between the two wake keys after kvm_connect (as in the app).
-	wakeRepeat = 500 * time.Millisecond
+	// wakePlan is when the wake keys go out after kvm_connect (as in the app).
+	wakePlan = kvm.DefaultWakePlan()
 )
 
 const (
@@ -63,22 +63,13 @@ func (s *server) openKVM(ctx context.Context, fav favorites.Favorite, o kvmOpen)
 	return c, warnings, nil
 }
 
-// wakeScreen wakes a sleeping host screen after a connect the agent asked for, like the app:
-// F15 at the first picture and once more wakeRepeat later. Reopens never do it, so a host that
+// wakeScreen wakes a sleeping host screen after a connect the agent asked for, like the app
+// (kvm.Wake with wakePlan): F15 at the first picture, repeated until the picture shows the host
+// is awake, then Control once; input of the agent stops it. Reopens never do it, so a host that
 // AMT keeps dropping for a black screen can still go to sleep and lock. The keys pass the gate
-// (kvmInput.pass) like every other input.
+// (kvmInput.pass) like every other input; a refused key ends it.
 func wakeScreen(c *kvmInput) {
-	if _, err := c.WaitFrame(context.Background(), 0); err != nil {
-		return
-	}
-	_ = c.WakeScreen()
-	t := time.NewTimer(wakeRepeat)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		_ = c.WakeScreen()
-	case <-c.Done():
-	}
+	kvm.Wake(context.Background(), c, wakePlan) // ends with the session: Wake watches c.Done()
 }
 
 // schemaFor infers the input schema of T and adds enums to its properties.

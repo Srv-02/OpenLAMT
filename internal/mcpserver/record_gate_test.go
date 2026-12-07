@@ -177,13 +177,13 @@ func TestRecordAlwaysDisconnectWhileKVMConnectReopens(t *testing.T) {
 				return c, w, err
 			}
 			p := probeFeed(h)
-			eventually(t, "the wake keys of the first connect", func() bool { return wakeKeys(srv) >= 2 })
+			eventually(t, "the wake key of the first connect", func() bool { return wakeKeys(srv) >= 1 })
 			dropKVM(h)
 			p.wait("lost")
 			before := wakeKeys(srv)
 			h.call("kvm_connect", dev("NUC"))
 			<-disc
-			time.Sleep(wakeRepeat + 200*time.Millisecond) // both wake keys would be out by now
+			time.Sleep(wakePlan.Keys[1] + 200*time.Millisecond) // the first two wake keys would be out by now
 			if n := wakeKeys(srv) - before; n != 0 {
 				t.Errorf("run %d: %d wake keys reached the device after kvm_disconnect closed the input", i, n)
 			}

@@ -70,6 +70,7 @@ func (c *Client) KeyEvent(k Key, down bool) error {
 	} else {
 		delete(c.pressed, k)
 	}
+	c.userInput.Store(true)
 	return c.send(keyEvent(sym, down))
 }
 
@@ -104,6 +105,9 @@ func (c *Client) PointerEvent(x, y int, buttons Button) error {
 	w, h := c.fb.Size()
 	x = max(0, min(x, w-1))
 	y = max(0, min(y, h-1))
+	if buttons != 0 {
+		c.userInput.Store(true)
+	}
 	return c.send(pointerEvent(x, y, buttons))
 }
 
@@ -112,26 +116,45 @@ func (c *Client) PointerEvent(x, y int, buttons Button) error {
 // screen like any key but toggles no state (unlike the lock keys) and types nothing.
 const wakeKeysym = 0xffcc
 
+// wakeCtrlKeysym is X11 Control_L, the fallback of Wake when F15 did not wake the screen.
+const wakeCtrlKeysym = 0xffe3
+
 // WakeScreen presses and releases F15 once to wake a host screen that is asleep (moving the
-// mouse does not wake every host). It is an OpenLAMT addition: neither MeshCommander nor
-// MeshCentral send anything on connect. While the user holds any key, F15 could form a
-// combination with it and the host is being woken anyway, so nothing is sent.
-func (c *Client) WakeScreen() error {
+// mouse does not wake every host); Wake runs the whole sequence. It sends nothing while the
+// user holds any key (F15 could form a combination with it, and the host is being woken
+// anyway) or after the user typed or clicked (UserInput). It does not count as user input.
+func (c *Client) WakeScreen() error { return c.wakeKey(wakeKeysym) }
+
+// WakeCtrl presses and releases the left Control key once, like WakeScreen: the fallback of
+// Wake for hosts that ignore F15.
+func (c *Client) WakeCtrl() error { return c.wakeKey(wakeCtrlKeysym) }
+
+func (c *Client) wakeKey(sym uint32) error {
 	c.inMu.Lock()
 	defer c.inMu.Unlock()
-	if len(c.pressed) > 0 {
+	if len(c.pressed) > 0 || c.userInput.Load() {
 		return nil
 	}
-	if err := c.send(keyEvent(wakeKeysym, true)); err != nil {
+	if err := c.send(keyEvent(sym, true)); err != nil {
 		return err
 	}
-	return c.send(keyEvent(wakeKeysym, false))
+	return c.send(keyEvent(sym, false))
 }
+
+// UserInput reports whether a key or a mouse button went out through this client: KeyEvent,
+// SendKey, CtrlAltDel, or PointerEvent with a button held. Pointer moves, ReleaseAll and the
+// wake keys do not count.
+func (c *Client) UserInput() bool { return c.userInput.Load() }
+
+// ScreenBlack reports whether every pixel of the screen is black, as AMT shows a host screen
+// that is asleep. It sends nothing.
+func (c *Client) ScreenBlack() bool { return c.fb.black() }
 
 // CtrlAltDel sends the sequence from CommsHelper.sendCad.
 func (c *Client) CtrlAltDel() error {
 	c.inMu.Lock()
 	defer c.inMu.Unlock()
+	c.userInput.Store(true)
 	for _, s := range []struct {
 		sym  uint32
 		down bool

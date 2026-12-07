@@ -266,6 +266,13 @@ func (k *kvmInput) PointerEvent(x, y int, b kvm.Button) error {
 
 func (k *kvmInput) WakeScreen() error { return k.pass(k.c.WakeScreen) }
 
+func (k *kvmInput) WakeCtrl() error { return k.pass(k.c.WakeCtrl) }
+
+// ScreenBlack and UserInput tell kvm.Wake whether to go on. They send nothing and return no
+// picture, only one bit each, so they skip the gate.
+func (k *kvmInput) ScreenBlack() bool { return k.c.ScreenBlack() }
+func (k *kvmInput) UserInput() bool   { return k.c.UserInput() }
+
 // Snapshot returns the screen, if the gate lets it pass.
 func (k *kvmInput) Snapshot() (*image.RGBA, error) {
 	var img *image.RGBA

@@ -190,7 +190,7 @@ func TestKVMCloseWindowDuringReconnectFreesView(t *testing.T) {
 // last image stays. The choice is stored with the favorite. AMT asking for the consent code
 // again is answered through the normal dialog.
 func TestKVMQualitySwitchReconnects(t *testing.T) {
-	setWakeRepeat(t, 10*time.Millisecond)
+	setWakePlan(t, 10*time.Millisecond)
 	dev := &sessionFake{}
 	h := newKVMDevice(t, dev, kvmtest.Options{})
 	store := &fakeLayouts{fav: &favorites.Favorite{Host: "device.example.com", Username: "admin"}}
@@ -203,7 +203,7 @@ func TestKVMQualitySwitchReconnects(t *testing.T) {
 	tapKVM(h.d)
 	opened := next(t, snaps)
 	recv(t, h.frames)
-	waitInput(t, h.srv, 4) // the two wake keys of "Connect KVM"
+	waitInput(t, h.srv, 2) // the wake key of "Connect KVM" (a picture: no more)
 
 	choose := func(q kvm.Quality) kvmSnap {
 		t.Helper()
@@ -263,7 +263,7 @@ func TestKVMQualitySwitchReconnects(t *testing.T) {
 		t.Fatalf("qualities %v", q)
 	}
 	uiSleep(50 * time.Millisecond)
-	if keys := keysPerConnection(h.srv); len(keys) != 3 || !isWakeTwice(keys[0]) || len(keys[1]) != 0 || len(keys[2]) != 0 {
+	if keys := keysPerConnection(h.srv); len(keys) != 3 || !isWakePair(keys[0]) || len(keys[1]) != 0 || len(keys[2]) != 0 {
 		t.Fatalf("wake keys per connection %v", keys)
 	}
 	if h.srv.Connections() != 3 || len(h.errs) != 0 {

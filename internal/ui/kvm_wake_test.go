@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Srv-02/openlamt/internal/amt"
+	"github.com/Srv-02/openlamt/internal/kvm"
 	"github.com/Srv-02/openlamt/internal/kvm/kvmtest"
 )
 
@@ -26,39 +27,52 @@ func keysPerConnection(srv *kvmtest.Server) [][][]byte {
 	return out
 }
 
-// setWakeRepeat sets the pause between the two wake keys for one test.
-func setWakeRepeat(t *testing.T, d time.Duration) {
+// setWakePlan shortens the wake plan for one test: F15 at 0, 1, 2 and 3 times step, Control
+// at 4 steps.
+func setWakePlan(t *testing.T, step time.Duration) {
 	t.Helper()
-	old := wakeRepeat
-	wakeRepeat = d
-	t.Cleanup(func() { wakeRepeat = old })
+	old := wakePlan
+	wakePlan = kvm.WakePlan{Keys: []time.Duration{0, step, 2 * step, 3 * step}, Ctrl: 4 * step, Timeout: 6 * step}
+	t.Cleanup(func() { wakePlan = old })
 }
 
-func isWakePair(keys [][]byte) bool {
-	return len(keys) == 2 && bytes.Equal(keys[0], keyMsg(0xffcc, true)) && bytes.Equal(keys[1], keyMsg(0xffcc, false))
+func isKeyPair(keys [][]byte, sym uint32) bool {
+	return len(keys) == 2 && bytes.Equal(keys[0], keyMsg(sym, true)) && bytes.Equal(keys[1], keyMsg(sym, false))
 }
 
-// isWakeTwice reports two wake keys, each pressed and released.
-func isWakeTwice(keys [][]byte) bool {
-	return len(keys) == 4 && isWakePair(keys[:2]) && isWakePair(keys[2:])
+// isWakePair reports one wake key F15, pressed and released.
+func isWakePair(keys [][]byte) bool { return isKeyPair(keys, 0xffcc) }
+
+// isWakeSequence reports the whole wake sequence of a black screen: F15 four times, then
+// Control once, each pressed and released.
+func isWakeSequence(keys [][]byte) bool {
+	if len(keys) != 10 {
+		return false
+	}
+	for i := 0; i < 8; i += 2 {
+		if !isWakePair(keys[i : i+2]) {
+			return false
+		}
+	}
+	return isKeyPair(keys[8:], 0xffe3)
 }
 
-// "Connect KVM" presses and releases the wake key at the first frame and once more wakeRepeat
-// later, to wake a sleeping host screen; that is no local input and leaves the idle timeout
-// alone.
-func TestKVMConnectWakesScreenTwice(t *testing.T) {
-	setWakeRepeat(t, 20*time.Millisecond)
-	h := newKVMDevice(t, &sessionFake{}, kvmtest.Options{})
+// "Connect KVM" to a black (sleeping) screen presses the wake key F15 at the first frame and
+// three times more, then Control once (kvm.Wake); that is no local input and leaves the idle
+// timeout alone.
+func TestKVMConnectWakesBlackScreen(t *testing.T) {
+	setWakePlan(t, 20*time.Millisecond)
+	h := newKVMDevice(t, &sessionFake{}, kvmtest.Options{Updates: [][]byte{blackUpdate(128, 64)}})
 	h.d.wake = wakeScreen
 	h.d.idleTimeout = func() time.Duration { return time.Hour }
 	h.connect(t, true)
 	last := h.d.lastInput
-	waitInput(t, h.srv, 4)
-	uiSleep(100 * time.Millisecond)
-	if keys := keysPerConnection(h.srv); len(keys) != 1 || !isWakeTwice(keys[0]) {
+	waitInput(t, h.srv, 10)
+	uiSleep(150 * time.Millisecond)
+	if keys := keysPerConnection(h.srv); len(keys) != 1 || !isWakeSequence(keys[0]) {
 		t.Fatalf("keys %x", keys)
 	}
-	if n := len(inputMessages(h.srv)); n != 4 {
+	if n := len(inputMessages(h.srv)); n != 10 {
 		t.Fatalf("%d input messages", n)
 	}
 	if !h.d.lastInput.Equal(last) {
@@ -67,10 +81,24 @@ func TestKVMConnectWakesScreenTwice(t *testing.T) {
 	h.disconnect(t)
 }
 
-// A session that ends before wakeRepeat is over gets no second wake key.
-func TestKVMDisconnectBeforeSecondWakeSendsNoMore(t *testing.T) {
-	setWakeRepeat(t, 500*time.Millisecond)
+// A screen that shows a picture gets the first wake key only.
+func TestKVMConnectWakeStopsAtPicture(t *testing.T) {
+	setWakePlan(t, 20*time.Millisecond)
 	h := newKVMDevice(t, &sessionFake{}, kvmtest.Options{})
+	h.d.wake = wakeScreen
+	h.connect(t, true)
+	waitInput(t, h.srv, 2)
+	uiSleep(150 * time.Millisecond)
+	if keys := keysPerConnection(h.srv); len(keys) != 1 || !isWakePair(keys[0]) {
+		t.Fatalf("keys %x", keys)
+	}
+	h.disconnect(t)
+}
+
+// A session that ends before the second wake key gets no more.
+func TestKVMDisconnectBeforeSecondWakeSendsNoMore(t *testing.T) {
+	setWakePlan(t, 500*time.Millisecond)
+	h := newKVMDevice(t, &sessionFake{}, kvmtest.Options{Updates: [][]byte{blackUpdate(128, 64)}})
 	h.d.wake = wakeScreen
 	h.connect(t, true)
 	// Disconnect only after the first wake has arrived: the wake goroutine starts at the same
@@ -87,9 +115,9 @@ func TestKVMDisconnectBeforeSecondWakeSendsNoMore(t *testing.T) {
 // the host would never fall asleep again while the window is open.
 func TestKVMReconnectDoesNotWakeScreen(t *testing.T) {
 	setReconnect(t, 50*time.Millisecond, 10*time.Millisecond)
-	setWakeRepeat(t, 20*time.Millisecond)
+	setWakePlan(t, 10*time.Millisecond)
 	h := newKVMDevice(t, &sessionFake{St: amt.Status{AMTVersion: "16.1.25"}},
-		kvmtest.Options{UpdatesPerConn: true, CloseAfter: 150 * time.Millisecond, CloseConns: 2})
+		kvmtest.Options{Updates: [][]byte{blackUpdate(128, 64)}, UpdatesPerConn: true, CloseAfter: 150 * time.Millisecond, CloseConns: 2})
 	h.d.wake = wakeScreen
 	h.d.idleTimeout = func() time.Duration { return time.Hour }
 	snaps := snapshots(h)
@@ -107,7 +135,7 @@ func TestKVMReconnectDoesNotWakeScreen(t *testing.T) {
 	}
 	uiSleep(100 * time.Millisecond)
 	keys := keysPerConnection(h.srv)
-	if len(keys) != 3 || !isWakeTwice(keys[0]) || len(keys[1]) != 0 || len(keys[2]) != 0 {
+	if len(keys) != 3 || !isWakeSequence(keys[0]) || len(keys[1]) != 0 || len(keys[2]) != 0 {
 		t.Fatalf("keys per connection %x", keys)
 	}
 	tapKVM(h.d)

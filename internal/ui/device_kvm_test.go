@@ -335,32 +335,79 @@ func TestCtrlAltDelAndFullScreen(t *testing.T) {
 	}
 }
 
-// TestFullScreenBarBelowMacReveal: on macOS the full screen bar sits below the title bar and
-// menu bar that the system slides down at the top edge (they covered it), with all corners
-// round; elsewhere it stays on the edge. Unmeasured, a standard height is assumed.
-func TestFullScreenBarBelowMacReveal(t *testing.T) {
+// TestFullScreenBarFollowsTitleBar: the full screen bar sits on the top edge with only its lower
+// corners round; while macOS shows the title bar over the top of the full screen window, the bar
+// moves down by exactly what the window reports, and back when the title bar hides.
+func TestFullScreenBarFollowsTitleBar(t *testing.T) {
 	h := newKVMDevice(t, &sessionFake{}, kvmtest.Options{})
 	h.connect(t, true)
 	d := h.d
-	d.revealHeight = func() float32 { return 60 }
+	full, overlap := false, float32(0)
+	d.fullScreenState = func() (bool, float32) { return full, overlap }
 	d.setFullScreen(true)
-	if y, bg := d.bar.Position().Y, d.bar.frame.Objects[0].Position().Y; y != 0 || bg != -barRadius {
-		t.Fatalf("outside macOS the bar is on the top edge: %v, background at %v", y, bg)
+	full = true
+	d.syncFullScreen()
+	frame := test.WidgetRenderer(d.bar).Objects()[0].(*fyne.Container).Objects[0].(*fyne.Container)
+	bg := frame.Objects[0] // the rectangle in its padded container
+	if y := d.bar.Position().Y; y != 0 || bg.Position().Y != -barRadius {
+		t.Fatalf("bar at %v, background at %v: want on the top edge, reaching above it", y, bg.Position().Y)
 	}
+	overlap = 52
+	d.syncFullScreen()
+	if y := d.bar.Position().Y; y != 52 {
+		t.Fatalf("bar at %v while the title bar covers 52", y)
+	}
+	overlap = 0
+	d.syncFullScreen()
+	if y := d.bar.Position().Y; y != 0 || !d.fullScreen {
+		t.Fatalf("bar at %v after the title bar hid, full screen %v", y, d.fullScreen)
+	}
+	overlap = 30
+	d.syncFullScreen()
 	d.setFullScreen(false)
-	d.goos = "darwin"
 	d.setFullScreen(true)
-	if y := d.bar.Position().Y; y != 60+barRevealGap {
-		t.Fatalf("bar at %v, want below the reveal", y)
+	if y := d.bar.Position().Y; y != 0 {
+		t.Fatalf("bar at %v when full screen starts again", y)
 	}
-	if y := d.bar.frame.Objects[0].Position().Y; y != 0 {
-		t.Fatalf("below the edge the background shows all corners: at %v", y)
+}
+
+// TestSystemFullScreenFollowed: the green button and Ctrl+Cmd+F enter and leave the system's full
+// screen without the app; the app follows such a change as Full Screen and Exit Full Screen, but
+// not its own transition, and not without a session.
+func TestSystemFullScreenFollowed(t *testing.T) {
+	h := newKVMDevice(t, &sessionFake{}, kvmtest.Options{})
+	d := h.d
+	full := false
+	d.fullScreenState = func() (bool, float32) { return full, 0 }
+	full = true
+	d.syncFullScreen()
+	if d.fullScreen {
+		t.Fatal("full screen without a session")
 	}
+	full = false
+	d.syncFullScreen()
+	h.connect(t, true)
+	full = true
+	d.syncFullScreen()
+	if !d.fullScreen || !d.win.FullScreen() {
+		t.Fatal("the system's full screen did not start the app's")
+	}
+	full = false
+	d.syncFullScreen()
+	if d.fullScreen || d.win.FullScreen() {
+		t.Fatal("leaving the system's full screen did not end the app's")
+	}
+	d.setFullScreen(true) // the system follows later: no change until then
+	d.syncFullScreen()
+	if !d.fullScreen {
+		t.Fatal("the app's own transition was undone")
+	}
+	full = true
+	d.syncFullScreen()
 	d.setFullScreen(false)
-	d.revealHeight = func() float32 { return 0 }
-	d.setFullScreen(true)
-	if y := d.bar.Position().Y; y != macRevealFallback+barRevealGap {
-		t.Fatalf("bar at %v without a measurement", y)
+	d.syncFullScreen() // still in the system's full screen while it leaves
+	if d.fullScreen {
+		t.Fatal("the app's own exit was undone")
 	}
 }
 

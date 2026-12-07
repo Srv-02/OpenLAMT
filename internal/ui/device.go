@@ -21,6 +21,7 @@ import (
 	"github.com/Srv-02/openlamt/internal/kvm"
 	"github.com/Srv-02/openlamt/internal/session"
 	"github.com/Srv-02/openlamt/internal/typing"
+	"github.com/Srv-02/openlamt/internal/ui/oswin"
 	"github.com/Srv-02/openlamt/internal/ui/widgets"
 )
 
@@ -149,7 +150,6 @@ type DeviceWindow struct {
 	oskWin        fyne.Window    // the keyboard's own window, hidden while docked or off; nil until it first floats
 	oskWinShown   bool           // oskWin is shown
 	onRaise       func()         // test hook: the device window is brought to the front (raiseWindow)
-	revealHeight  func() float32 // height of what macOS slides down at the top in full screen; nil = oswin
 	shortcuts     *shortcutBar
 	shortcutLayer *fyne.Container // over the picture: the bar and its Add panel
 	// What this window shows: read from the settings when it opens; a change is stored there for
@@ -179,6 +179,12 @@ type DeviceWindow struct {
 	askConsent                   func(answer func(code string, ok bool)) (hide func()) // dialog; replaced in tests
 	onTypeClipboard              func()                                                // "Type clipboard" dialog (type_clipboard.go); nil keeps the buttons disabled
 	kvmScroll                    *container.Scroll                                     // around the view; scrolls a zoomed image (Scale menu)
+
+	// The system's full screen (macOS, syncFullScreen), only touched on the Fyne thread: the
+	// last state seen, the poll's stop and a test hook for oswin.FullScreenState (nil = oswin).
+	sysFullScreen      bool
+	stopFullScreenPoll func()
+	fullScreenState    func() (full bool, overlap float32)
 
 	// Boot Options and One Click Recovery (device_boot.go), only touched on the Fyne thread.
 	boot bootState
@@ -286,6 +292,9 @@ func NewDeviceWindow(a fyne.App, sess *session.Session, name string, st amt.Stat
 		// otherwise kvmOpened or endKVM frees it once that event has arrived.
 		idle := d.kvmClient == nil && !d.kvmBusy && !d.kvmReconnecting
 		d.closed = true
+		if d.stopFullScreenPoll != nil {
+			d.stopFullScreenPoll()
+		}
 		d.forgetResume()
 		d.stopRecording() // the file is completed; quitting waits for it (exitWork)
 		d.shutdown()
@@ -347,6 +356,9 @@ func (d *DeviceWindow) Show() {
 	}
 	d.loadQuality()
 	d.win.Show()
+	if oswin.PollsFullScreen(d.win) {
+		d.stopFullScreenPoll = pollFullScreen(d.syncFullScreen)
+	}
 	d.syncOSK() // after the window: the keyboard's own window opens above it
 }
 

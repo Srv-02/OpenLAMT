@@ -2,6 +2,8 @@
 // (src/core/Utilities/AMTKeyCodeTable.ts, src/core/Utilities/AMTKeyCodeConverter.ts), commit e1eb6980963b1e59df45e05edf94b68dd5c36920.
 // Copyright (c) Intel Corporation 2019. SPDX-License-Identifier: Apache-2.0
 // Modifications Copyright 2026 Michael Mayer, Apache License 2.0.
+// The Intel keysym of IntlBackslash is from MeshCommander (amt-desktop-0.0.2.js, comment
+// "XK_Intel_EU_102kbd_backslash_pipe_45"), Copyright Ylian Saint-Hilaire, Apache License 2.0.
 
 package kvm
 
@@ -117,9 +119,17 @@ const (
 	AltRight
 	MetaRight
 	ContextMenu
+	// IntlBackslash is the extra key of ISO keyboards left of Z (German "< > |"). It has no X11
+	// keysym; AMT takes Intel's code for it (intelEU102Key).
+	IntlBackslash
 
 	keyCount // sentinel
 )
+
+// intelEU102Key is Intel's keysym of the ISO key left of Z (USB usage 0x64), from MeshCommander's
+// list of codes AMT accepts besides the X11 keysyms. Measured on AMT 16.1: it types "<", with
+// Shift ">" and with AltGr "|" on a German target.
+const intelEU102Key = 0x17170056
 
 // keysyms holds the unshifted X11 keysym per key (letters lowercase).
 var keysyms = [keyCount]uint32{
@@ -134,7 +144,7 @@ var keysyms = [keyCount]uint32{
 	AltLeft: 0xffe9, AltRight: 0xffea, MetaLeft: 0xffe7, MetaRight: 0xffe8,
 	// X11 values; AMTKeyCodeTable.ts carries other codes for these (plan assumption 8)
 	CapsLock: 0xffe5, NumLock: 0xff7f, ScrollLock: 0xff14, Pause: 0xff13,
-	PrintScreen: 0xff61, ContextMenu: 0xff67,
+	PrintScreen: 0xff61, ContextMenu: 0xff67, IntlBackslash: intelEU102Key,
 }
 
 var keyNames = [keyCount]string{
@@ -150,6 +160,7 @@ var keyNames = [keyCount]string{
 	NumpadDecimal: "NumpadDecimal", ControlLeft: "ControlLeft", ShiftLeft: "ShiftLeft",
 	AltLeft: "AltLeft", MetaLeft: "MetaLeft", ControlRight: "ControlRight",
 	ShiftRight: "ShiftRight", AltRight: "AltRight", MetaRight: "MetaRight", ContextMenu: "ContextMenu",
+	IntlBackslash: "IntlBackslash",
 }
 
 var keysByName = map[string]Key{}

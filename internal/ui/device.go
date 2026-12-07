@@ -135,7 +135,22 @@ type DeviceWindow struct {
 	layoutChosen    bool                      // the user (menu or form) set layoutChoice; it wins over the stored value
 	isFavorite      bool                      // the device is a favorite (known once the favorite was read)
 	layoutWrite     latestWriter
-	onKeyboardSaved func() // test hook, nil in production
+	onKeyboardSaved func()                 // test hook, nil in production
+	oskItem         *fyne.MenuItem         // "On-Screen Keyboard" (device_osk.go)
+	barItem         *fyne.MenuItem         // "Shortcut Bar"
+	defaultItem     *fyne.MenuItem         // "Default (layout)"
+	barKeyboard     *widgets.ToolbarButton // the Keyboard menu of the full screen bar
+
+	// On-screen keyboard and shortcut bar (device_osk.go, issue #245), only touched on the Fyne thread.
+	osk           *oskKeyboard
+	oskDock       *oskPanel   // below the picture; hidden while off or in its window
+	oskFloat      *oskPanel   // in oskWin; nil while docked or off
+	oskWin        fyne.Window // the keyboard's own window; nil while docked or off
+	shortcuts     *shortcutBar
+	shortcutLayer *fyne.Container // over the picture: the bar and its Add panel
+	// What this window shows: read from the settings when it opens; a change is stored there for
+	// the next windows, the other open windows keep theirs.
+	oskShown, oskFloating, barShown bool
 
 	// KVM state, only touched on the Fyne thread.
 	view                         *kvmView
@@ -274,6 +289,7 @@ func NewDeviceWindow(a fyne.App, sess *session.Session, name string, st amt.Stat
 		d.closeConsole()
 		d.releaseConsoleTheme()
 		d.closeManager()
+		d.closeOSKWindow()
 		d.disconnectKVM() // last: kvmEnded then only clears state (closed window)
 		if idle {
 			d.view.free()
@@ -327,6 +343,7 @@ func (d *DeviceWindow) Show() {
 	}
 	d.loadQuality()
 	d.win.Show()
+	d.syncOSK() // after the window: the keyboard's own window opens above it
 }
 
 // apply updates toolbar, status bar and banner from a status read; runs on the Fyne thread.

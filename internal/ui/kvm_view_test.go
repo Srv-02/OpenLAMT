@@ -163,7 +163,6 @@ func TestViewForwardsKeysMouseAndWheel(t *testing.T) {
 	h.v.KeyUp(ev(30, ""))
 	h.v.KeyDown(ev(1, fyne.KeyEscape)) // KEY_ESC; the name is ignored
 	h.v.KeyUp(ev(1, fyne.KeyEscape))
-	h.v.KeyDown(ev(86, ""))            // KEY_102ND: no kvm.Key, nothing sent
 	h.v.KeyDown(ev(0, fyne.KeyEscape)) // unknown scan code: nothing sent, the name is no fallback
 	centre := fyne.NewPos(h.v.Size().Width/2, h.v.Size().Height/2)
 	x, y := toFramebuffer(centre, h.v.Size(), 128, 64, 0)

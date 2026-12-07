@@ -85,6 +85,11 @@ KEEP = {
  "ru": "", "jp": "",
 }
 KEEP4 = {"it": "[ ]"}
+# The ISO key left of Z (evdev 86, Intel's code on AMT): its AltGr level only where the Windows
+# layouts have one too. Japanese (JIS has no such key) and Russian (XKB "/ |", Windows "\ /")
+# leave it out; English (US) has none.
+ISO_ALTGR = {"ch-de", "ch-fr", "be", "dk", "se-fi"}
+ISO_SKIP = {"jp", "ru"}
 # Keys that XKB has as plain characters but the Windows layouts (KBDFR, KBDSP) make with dead keys:
 # (layout, US position, level index) -> character. Type sends the dead key and Space.
 DEAD_AT = {("fr", "2", 2): "~", ("fr", "7", 2): "`", ("es", "4", 2): "~"}
@@ -92,7 +97,7 @@ def emit():
     us = keymap("us")
     posof = [chr(x.xkb_keysym_to_utf32(syms(us, ev+8, 0)[0])) for ev in KEYS]
     out = ["// Code generated from the XKB symbol data (facts only: which character a key produces); DO NOT EDIT.\n",
-           "// Source: xkeyboard-config symbols ch, fr, be, gb, it, es, pt, se, no, dk, br, ru, jp. Base and Shift\n// levels as XKB has them; AltGr levels only where Windows layouts agree (see KEEP and DEAD_AT in layoutgen.py).\n// Regenerate: python3 internal/typing/gen/layoutgen.py emit > internal/typing/layout_tables.go (see gen/layoutgen.py).\n\npackage typing\n\n"]
+           "// Source: xkeyboard-config symbols ch, fr, be, gb, it, es, pt, se, no, dk, br, ru, jp. Base and Shift\n// levels as XKB has them; AltGr levels only where Windows layouts agree (see KEEP, ISO_ALTGR and DEAD_AT in layoutgen.py).\n// isoKey is the ISO key left of Z.\n// Regenerate: python3 internal/typing/gen/layoutgen.py emit > internal/typing/layout_tables.go (see gen/layoutgen.py).\n\npackage typing\n\n"]
     out.append("var rawLayouts = map[Layout][]keyDef{\n")
     for code, const, lay, var in LAYOUTS:
         km = keymap(lay, var)
@@ -110,6 +115,11 @@ def emit():
                     lv[dl] = ("d", dch)
             if all(v is None for v in lv): continue
             out.append("\t\t{%s, %s},\n" % (repr_rune(pos), ", ".join(lit(v) for v in lv)))
+        if code not in ISO_SKIP:
+            lv = [level(km, ISO, l) for l in range(4)]
+            if code not in ISO_ALTGR: lv[2] = None
+            lv[3] = None
+            out.append("\t\t{isoKey, %s},\n" % ", ".join(lit(v) for v in lv))
         out.append("\t},\n")
     out.append("}\n")
     return "".join(out)

@@ -48,12 +48,16 @@ func (d *DeviceWindow) buildViewControls() {
 	d.manageBtn = widgets.NewToolbarButton(icons.Manage, lang.L("Manage"), func() { d.setManageOpen(!d.manageOpen()) })
 }
 
-// buildStage returns the stack of the KVM stage (letterbox, view, empty state) and the Console
+// buildStage returns the stack of the KVM stage (letterbox, view, empty state and the shortcut
+// bar over them, the docked on-screen keyboard below) and the Console
 // stage (dark background, consoleStage); only one of them is visible. Full screen moves both
 // into its own content (setFullScreen).
 func (d *DeviceWindow) buildStage() fyne.CanvasObject {
 	letterbox := style.BindRect(canvas.NewRectangle(nil), style.ColorNameLetterbox, "")
-	d.kvmStage = container.NewStack(letterbox, d.kvmArea, d.buildEmptyState())
+	picture := container.NewStack(letterbox, d.kvmArea, d.buildEmptyState(), d.shortcutLayer)
+	d.oskDock.Hidden = !d.oskShown || d.oskFloating
+	d.shortcutLayer.Hidden = !d.barShown
+	d.kvmStage = container.New(oskDockLayout{}, picture, d.oskDock)
 	bg := style.BindRect(canvas.NewRectangle(nil), style.ColorNameConsole, "")
 	d.consoleStage = container.NewStack()
 	d.consolePane = container.NewStack(bg, d.consoleStage)
@@ -105,6 +109,7 @@ func (d *DeviceWindow) setConsoleView(on bool) {
 		d.kvmStage.Show()
 	}
 	d.setKVMControls()
+	d.syncOSK() // the keyboard's window hides with the KVM view
 	if !on {
 		d.focusView()
 		return

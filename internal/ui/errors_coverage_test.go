@@ -209,6 +209,7 @@ var errorExceptions = map[string]string{
 	"scan.ErrInvalid":           "shown by scanErrorText below the address range of the scan dialog",
 	"scan.ErrTooMany":           "shown by scanErrorText below the address range of the scan dialog",
 	"favorites.ErrNameExists":   "only Manager.Add and Manager.Update return it, and only openlamt-mcp calls them",
+	"kvm.ComboError":            "the shortcut bar's Add field marks it; openlamt-mcp words it itself (parseCombo)",
 }
 
 // TestDescribeCoversExportedErrors parses the internal packages for exported errors and checks

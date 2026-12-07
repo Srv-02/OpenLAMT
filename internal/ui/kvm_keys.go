@@ -57,7 +57,8 @@ func lookup(table []kvm.Key, i int) kvm.Key {
 // [event keyCode] through: cocoa_window.m:567). GLFW maps kVK 0x69/0x6B/0x71 to
 // F13/F14/F15 (cocoa_init.m); here they are PrintScreen/ScrollLock/Pause by their position on
 // a PC keyboard, deliberately. 0x0A (kVK_ISO_Section) has no
-// kvm.Key; macOS swaps 0x0A and 0x32 on ISO keyboards.
+// kvm.Key: macOS swaps 0x0A and 0x32 on ISO keyboards, so neither code names the ISO key left of
+// Z for sure.
 var macKeys = [128]kvm.Key{
 	0x00: kvm.KeyA, 0x01: kvm.KeyS, 0x02: kvm.KeyD, 0x03: kvm.KeyF, 0x04: kvm.KeyH, 0x05: kvm.KeyG,
 	0x06: kvm.KeyZ, 0x07: kvm.KeyX, 0x08: kvm.KeyC, 0x09: kvm.KeyV, 0x0B: kvm.KeyB, 0x0C: kvm.KeyQ,
@@ -84,7 +85,8 @@ var macKeys = [128]kvm.Key{
 
 // winKeys is keyed by the Windows scan code set 1 as GLFW reports it (win32_window.c:715:
 // HIWORD(lParam) & (KF_EXTENDED | 0xff), so E0-prefixed keys carry 0x100; Alt+PrtSc and
-// Ctrl+Pause are normalised to 0x137 and 0x45 by GLFW). Same key set as win32_init.c:205-325.
+// Ctrl+Pause are normalised to 0x137 and 0x45 by GLFW). Same key set as win32_init.c:205-325,
+// plus 0x056, the ISO key left of Z.
 var winKeys = map[int]kvm.Key{
 	0x001: kvm.Escape, 0x002: kvm.Digit1, 0x003: kvm.Digit2, 0x004: kvm.Digit3, 0x005: kvm.Digit4,
 	0x006: kvm.Digit5, 0x007: kvm.Digit6, 0x008: kvm.Digit7, 0x009: kvm.Digit8, 0x00A: kvm.Digit9,
@@ -103,7 +105,7 @@ var winKeys = map[int]kvm.Key{
 	0x046: kvm.ScrollLock, 0x047: kvm.Numpad7, 0x048: kvm.Numpad8, 0x049: kvm.Numpad9,
 	0x04A: kvm.NumpadSubtract, 0x04B: kvm.Numpad4, 0x04C: kvm.Numpad5, 0x04D: kvm.Numpad6,
 	0x04E: kvm.NumpadAdd, 0x04F: kvm.Numpad1, 0x050: kvm.Numpad2, 0x051: kvm.Numpad3,
-	0x052: kvm.Numpad0, 0x053: kvm.NumpadDecimal, 0x057: kvm.F11, 0x058: kvm.F12,
+	0x052: kvm.Numpad0, 0x053: kvm.NumpadDecimal, 0x056: kvm.IntlBackslash, 0x057: kvm.F11, 0x058: kvm.F12,
 	0x11C: kvm.NumpadEnter, 0x11D: kvm.ControlRight, 0x135: kvm.NumpadDivide, 0x137: kvm.PrintScreen,
 	0x138: kvm.AltRight, 0x145: kvm.NumLock, 0x147: kvm.Home, 0x148: kvm.ArrowUp, 0x149: kvm.PageUp,
 	0x14B: kvm.ArrowLeft, 0x14D: kvm.ArrowRight, 0x14F: kvm.End, 0x150: kvm.ArrowDown,
@@ -113,7 +115,7 @@ var winKeys = map[int]kvm.Key{
 
 // evdevKeys is indexed by the Linux evdev key code (linux/input-event-codes.h KEY_*), which
 // GLFW reports unchanged under Wayland (wl_window.c:1806) and plus 8 as X11 keycode
-// (x11_window.c:1305). Same key set as wl_init.c:265-382; KEY_102ND (86) has no kvm.Key.
+// (x11_window.c:1305). Same key set as wl_init.c:265-382; KEY_102ND (86) is the ISO key.
 // evdev 99 (KEY_SYSRQ) is PrintScreen on purpose, where GLFW uses KEY_PRINT (210).
 var evdevKeys = [128]kvm.Key{
 	1: kvm.Escape, 2: kvm.Digit1, 3: kvm.Digit2, 4: kvm.Digit3, 5: kvm.Digit4, 6: kvm.Digit5,
@@ -130,7 +132,7 @@ var evdevKeys = [128]kvm.Key{
 	67: kvm.F9, 68: kvm.F10, 69: kvm.NumLock, 70: kvm.ScrollLock, 71: kvm.Numpad7, 72: kvm.Numpad8,
 	73: kvm.Numpad9, 74: kvm.NumpadSubtract, 75: kvm.Numpad4, 76: kvm.Numpad5, 77: kvm.Numpad6,
 	78: kvm.NumpadAdd, 79: kvm.Numpad1, 80: kvm.Numpad2, 81: kvm.Numpad3, 82: kvm.Numpad0,
-	83: kvm.NumpadDecimal, 87: kvm.F11, 88: kvm.F12, 96: kvm.NumpadEnter, 97: kvm.ControlRight,
+	83: kvm.NumpadDecimal, 86: kvm.IntlBackslash, 87: kvm.F11, 88: kvm.F12, 96: kvm.NumpadEnter, 97: kvm.ControlRight,
 	98: kvm.NumpadDivide, 99: kvm.PrintScreen, 100: kvm.AltRight, 102: kvm.Home, 103: kvm.ArrowUp,
 	104: kvm.PageUp, 105: kvm.ArrowLeft, 106: kvm.ArrowRight, 107: kvm.End, 108: kvm.ArrowDown,
 	109: kvm.PageDown, 110: kvm.Insert, 111: kvm.Delete, 119: kvm.Pause, 125: kvm.MetaLeft,

@@ -40,7 +40,8 @@ const (
 // widget, whose row height and symbol size follow theme sizes shared with other widgets.
 // Item fields used: Label, Icon (16 px symbol, drawn as is), Disabled, Checked (a check mark in
 // the symbol column), Shortcut (its keys as text at the right, e.g. "Ctrl+0", for a
-// fyne.KeyboardShortcut; the menu does not trigger it), IsSeparator and Action. An optional MenuInfo line sits above the items
+// fyne.KeyboardShortcut; the menu does not trigger it), IsSeparator and Action. NewMenuHeading
+// makes an item a heading of the items below it. An optional MenuInfo line sits above the items
 // (SetMenu). A tap outside or Escape dismisses it; Up, Down, Return and Space work as in Fyne's
 // menu.
 type MenuPopup struct {
@@ -94,6 +95,11 @@ func (p *MenuPopup) SetMenu(m *fyne.Menu, info *MenuInfo) {
 		if it.IsSeparator {
 			p.rows = append(p.rows, nil)
 			objs = append(objs, newMenuSeparator())
+			continue
+		}
+		if it.Icon == menuHeadingMark {
+			p.rows = append(p.rows, nil)
+			objs = append(objs, newMenuHeading(it.Label))
 			continue
 		}
 		r := newMenuRow(p, it)
@@ -362,6 +368,40 @@ func (menuRowsLayout) MinSize(objs []fyne.CanvasObject) fyne.Size {
 		w = max(w, m.Width)
 	}
 	return fyne.NewSize(w, h)
+}
+
+// menuHeadingMark marks the items of NewMenuHeading: fyne.MenuItem has no field for a heading.
+var menuHeadingMark = fyne.NewStaticResource("menu-heading", nil)
+
+// Geometry of a heading (VariantA.dc.html, Keyboard menu): 11 px semibold secondary text, 4 px
+// above and below, 10 px at the sides.
+const (
+	menuHeadingText float32 = 11
+	menuHeadingPadV float32 = 4
+)
+
+// NewMenuHeading returns an item that shows label as the heading of the items below it: no row,
+// no action, the keyboard skips it.
+func NewMenuHeading(label string) *fyne.MenuItem {
+	return &fyne.MenuItem{Label: label, Icon: menuHeadingMark, Disabled: true}
+}
+
+// newMenuHeading is the text of a heading item.
+func newMenuHeading(label string) fyne.CanvasObject {
+	t := style.BindText(newText(label, menuHeadingText, nil, true), style.ColorNameTextSecondary)
+	return &fyne.Container{Layout: headingLayout{}, Objects: []fyne.CanvasObject{t}}
+}
+
+type headingLayout struct{}
+
+func (headingLayout) Layout(objs []fyne.CanvasObject, size fyne.Size) {
+	objs[0].Move(fyne.NewPos(menuRowPadH, menuHeadingPadV))
+	objs[0].Resize(objs[0].MinSize())
+}
+
+func (headingLayout) MinSize(objs []fyne.CanvasObject) fyne.Size {
+	m := objs[0].MinSize()
+	return fyne.NewSize(m.Width+2*menuRowPadH, m.Height+2*menuHeadingPadV)
 }
 
 // newMenuSeparator is the 1 px line between groups, with its margin.

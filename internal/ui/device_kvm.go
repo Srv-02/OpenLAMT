@@ -91,13 +91,15 @@ func (d *DeviceWindow) buildKVM() {
 	d.view.onScroll = d.kvmScroll.Scrolled
 	d.view.onFirstFrame = d.setKVMControls
 	d.kvmArea = container.NewStack(d.kvmScroll)
+	d.buildOSK()
 	d.buildCapture()
 	d.buildScaleMenu()
 
 	d.exitFullBtn = widgets.NewToolbarButton(icons.Fullscreen, lang.L("Exit Full Screen"), func() { d.setFullScreen(false) })
 	d.barCad = widgets.NewToolbarButton(icons.Keyboard, "Ctrl+Alt+Del", d.toolbarCtrlAltDel)
 	d.barClip = widgets.NewToolbarButton(icons.ClipboardType, lang.L("Type Clipboard"), d.toolbarTypeClipboard)
-	d.bar = newDragBar(d.barSwitch, d.exitFullBtn, d.barCad, d.barClip, d.barShot, d.barRec)
+	d.barKeyboard = widgets.NewToolbarMenuButton(icons.Keyboard, lang.L("Keyboard"), func() { d.showKeyboardMenuAt(d.barKeyboard) })
+	d.bar = newDragBar(d.barSwitch, d.exitFullBtn, d.barCad, d.barClip, d.barKeyboard, d.barShot, d.barRec)
 	d.barLayer = d.bar.layer()
 	d.onTypeClipboard = d.startTyping
 	d.view.onInput = d.touchIdle
@@ -134,6 +136,7 @@ func (d *DeviceWindow) setKVMControls() {
 	enable(d.barCad, connected || console)
 	d.syncClipButtons()
 	d.syncCaptureButtons()
+	d.syncOSKActive()
 	d.syncManageBtn()
 	d.refreshKVMLine()
 	d.refreshEmptyState()

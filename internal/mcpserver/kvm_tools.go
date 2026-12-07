@@ -526,7 +526,7 @@ func (s *server) kvmSendKeys(ctx context.Context, req *mcp.CallToolRequest, in s
 		names = append(names, comboText(k))
 	}
 	// The whole list, never shortened: the person confirming and the log see every combo. It is
-	// bounded by maxKeyCombos combos of at most maxComboKeys known key names.
+	// bounded by maxKeyCombos combos of at most kvm.MaxComboKeys known key names.
 	list := strings.Join(names, ", ")
 	rec.action = list
 	fav, err := s.lookup(in.Device)

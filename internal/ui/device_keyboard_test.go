@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 
@@ -52,7 +53,8 @@ func TestKeyboardMenuReplacesSettingsButton(t *testing.T) {
 	for _, it := range h.d.keyboardMenu.Items {
 		labels = append(labels, it.Label)
 	}
-	want := []string{"Default", "Danish", "English (UK)", "English (US)", "French", "French (Belgium)",
+	def := "Default (" + layoutLabel(h.d.resolveLayout("", h.d.settings.TypeLayout())) + ")"
+	want := []string{"On-Screen Keyboard", "Shortcut Bar", "", "Layout of the remote computer", def, "Danish", "English (UK)", "English (US)", "French", "French (Belgium)",
 		"French (Switzerland)", "German", "German (Switzerland)", "Italian", "Japanese", "Norwegian",
 		"Portuguese", "Portuguese (Brazil)", "Russian", "Spanish", "Swedish/Finnish"}
 	if len(labels) != len(want) {
@@ -80,7 +82,7 @@ func TestKeyboardMenuSavesLayoutOnFavorite(t *testing.T) {
 	if f := store.stored(); f.Layout != "us" || f.AutoConnect != favorites.AutoConnectOn || !h.d.layoutItems["us"].Checked || h.d.layoutItems["de"].Checked || changed != 1 {
 		t.Fatalf("stored %+v changed %d", f, changed)
 	}
-	pickKeyboard(t, h, "Default")
+	pickKeyboard(t, h, h.d.defaultItem.Label)
 	recv(t, saved)
 	if f := store.stored(); f.Layout != "" || !h.d.layoutItems[""].Checked {
 		t.Fatalf("stored %+v", f)
@@ -103,21 +105,20 @@ func TestKeyboardMenuQuickConnectKeepsLayoutForTheSession(t *testing.T) {
 }
 
 func TestKeyboardLayoutChoiceIsUsedWhenTyping(t *testing.T) {
-	h := newClipDevice(t, "<", nil) // '<' maps in US only; local layout DE
+	h := newClipDevice(t, "ä", nil) // 'ä' maps in DE only; local layout DE
 	h.d.layoutChoice, h.d.layoutChosen = "us", true
+	h.run(t)
+	if n := len(inputMessages(h.srv)); n != 0 || len(h.errs) != 0 { // US skips 'ä' silently
+		t.Fatalf("US: %d messages, errs %d", n, len(h.errs))
+	}
+	h.d.layoutChoice = ""
 	h.run(t)
 	if len(h.errs) != 0 {
 		t.Fatalf("err %v", describe(take(t, h.errs)))
 	}
-	// US types '<' as Shift+Comma: Shift down, Comma down, Comma up, Shift up. The test server
-	// records asynchronously, so wait for all four before DE runs (issue #118).
-	if typed := len(waitInput(t, h.srv, 4)); typed != 4 {
-		t.Fatalf("US: %d messages, want 4", typed)
-	}
-	h.d.layoutChoice = ""
-	h.run(t)
-	if n := len(inputMessages(h.srv)); n != 4 || len(h.errs) != 0 { // DE skips '<' silently
-		t.Fatalf("DE: %d messages after 4, errs %d", n, len(h.errs))
+	// DE types 'ä' with the US quote key: down and up. The test server records asynchronously.
+	if got := waitInput(t, h.srv, 2); !bytes.Equal(got[0], keyMsg('\'', true)) || !bytes.Equal(got[1], keyMsg('\'', false)) {
+		t.Fatalf("DE: %x", got)
 	}
 }
 

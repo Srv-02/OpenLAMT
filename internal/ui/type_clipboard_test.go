@@ -203,7 +203,7 @@ func TestTypeClipboardRefusesWithoutShowingTheText(t *testing.T) {
 // Characters the layout cannot type are skipped without a question, a message or a status text;
 // everything else is typed.
 func TestTypeClipboardSkipsUntypeableCharactersSilently(t *testing.T) {
-	h := newClipDevice(t, "pa<ss>word", nil) // DE: < and > are not on the layout
+	h := newClipDevice(t, "paøssæword", nil) // DE: ø and æ are not on the layout
 	var totals []int
 	h.d.onTypeProgress = func(done, total int) { totals = append(totals, total) }
 	h.run(t)
@@ -218,7 +218,7 @@ func TestTypeClipboardSkipsUntypeableCharactersSilently(t *testing.T) {
 }
 
 func TestTypeClipboardOnlyUntypeableCharactersDoNothingAndSayNothing(t *testing.T) {
-	h := newClipDevice(t, "<|>", nil)
+	h := newClipDevice(t, "øæ", nil) // the German layout has neither
 	h.run(t)
 	if n := len(inputMessages(h.srv)); n != 0 || h.d.win.Canvas().Overlays().Top() != nil || len(h.errs) != 0 {
 		t.Fatalf("messages %d overlay %v errs %d", n, h.d.win.Canvas().Overlays().Top(), len(h.errs))
@@ -247,7 +247,7 @@ func TestTypeClipboardLayoutOrder(t *testing.T) {
 }
 
 func TestTypeClipboardUsesGlobalSetting(t *testing.T) {
-	h := newClipDevice(t, "<", &favorites.Favorite{}) // '<' maps in US only (the DE key next to Shift is not in the table)
+	h := newClipDevice(t, "<", &favorites.Favorite{})
 	h.d.settings.SetTypeLayout(typing.LayoutUS)
 	h.run(t)
 	if len(h.errs) != 0 {
@@ -260,8 +260,10 @@ func TestTypeClipboardUsesGlobalSetting(t *testing.T) {
 	}
 	h.d.settings.SetTypeLayout(typing.LayoutDE)
 	h.run(t)
-	if n := len(inputMessages(h.srv)); n != 4 || len(h.errs) != 0 { // DE skips '<' silently
-		t.Fatalf("DE: %d messages after 4, errs %d", n, len(h.errs))
+	// DE types '<' with the ISO key left of Y, which goes out as Intel's code (AMT 16.1).
+	got := waitInput(t, h.srv, 6)
+	if len(got) != 6 || !bytes.Equal(got[4], keyMsg(0x17170056, true)) || !bytes.Equal(got[5], keyMsg(0x17170056, false)) || len(h.errs) != 0 {
+		t.Fatalf("DE: %x, errs %d", got[4:], len(h.errs))
 	}
 }
 

@@ -13,9 +13,8 @@ func lv(r rune) level { return level{r: r} }
 func d(r rune) level  { return level{r: r, dead: true} }
 
 // keyDef is one key of a layout. pos is the unshifted US keysym of the physical key (its US
-// position); base, shift, altgr and shiftAltgr are the results without modifier, with Shift, with
-// AltGr and with both.
-// The ISO key left of Z has no keysym and no kvm.Key, so layouts leave it out.
+// position), isoKey for the ISO key left of Z; base, shift, altgr and shiftAltgr are the results
+// without modifier, with Shift, with AltGr and with both.
 type keyDef struct {
 	pos                            rune
 	base, shift, altgr, shiftAltgr level

@@ -33,6 +33,7 @@ type managerButton struct {
 	active   bool
 	hovered  bool
 	focused  bool
+	onHover  func(in bool) // pointer entered (true) or left; nil = nothing
 }
 
 var (
@@ -64,11 +65,23 @@ func (b *managerButton) Tapped(*fyne.PointEvent) {
 	b.OnTapped()
 }
 
-func (b *managerButton) MouseIn(*desktop.MouseEvent)    { b.hovered = true; b.Refresh() }
+func (b *managerButton) MouseIn(*desktop.MouseEvent) {
+	b.hovered = true
+	b.Refresh()
+	if b.onHover != nil {
+		b.onHover(true)
+	}
+}
 func (b *managerButton) MouseMoved(*desktop.MouseEvent) {}
-func (b *managerButton) MouseOut()                      { b.hovered = false; b.Refresh() }
-func (b *managerButton) FocusGained()                   { b.focused = true; b.Refresh() }
-func (b *managerButton) FocusLost()                     { b.focused = false; b.Refresh() }
+func (b *managerButton) MouseOut() {
+	b.hovered = false
+	b.Refresh()
+	if b.onHover != nil {
+		b.onHover(false)
+	}
+}
+func (b *managerButton) FocusGained() { b.focused = true; b.Refresh() }
+func (b *managerButton) FocusLost()   { b.focused = false; b.Refresh() }
 func (b *managerButton) TypedRune(r rune) {
 	if r == ' ' {
 		b.Tapped(nil)

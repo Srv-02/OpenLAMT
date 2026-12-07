@@ -52,6 +52,9 @@ type connector struct {
 	onDone   func(host, user string) // end of an attempt, after onOpened or the error, or at cancel
 	// onPasswordSaved: the saved password was stored or removed; called before onOpened, also when the attempt was cancelled meanwhile.
 	onPasswordSaved func(host, user string)
+	// onFavoriteChanged: the favorite's consent to legacy encryption was written; called like
+	// onPasswordSaved, so the start window reloads the favorites.
+	onFavoriteChanged func()
 
 	// Dialogs, replaced in tests. saveChecked is the initial state of "Save password".
 	askPassword func(host, user string, offerSave, saveChecked bool, answer func(password string, save, ok bool))
@@ -238,13 +241,18 @@ func (c *connector) dial(req connectRequest) {
 	}
 	req.legacy = req.legacy || tp.legacy
 	var perr error
+	favChanged := false
 	if req.isFavorite && req.att.ctx.Err() == nil {
 		perr = c.persist(req, s)
+		favChanged = req.legacy && s.Config().LegacyEncryption
 	}
 	changed := req.isFavorite && !req.fromKeychain && (req.savePassword || req.replaceSaved)
 	fyne.Do(func() {
 		if changed && c.onPasswordSaved != nil { // also after a cancel: the keychain changed either way
 			c.onPasswordSaved(req.cfg.Host, req.cfg.Username)
+		}
+		if favChanged && c.onFavoriteChanged != nil {
+			c.onFavoriteChanged()
 		}
 		if !c.take(req) { // cancelled: the user no longer expects a window
 			s.Close()

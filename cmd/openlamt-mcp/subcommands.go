@@ -285,12 +285,13 @@ func trustCertificate(ctx context.Context, fav favorites.Favorite, mgr legacySto
 		return pinError("write", pinPath, err)
 	}
 	if pinPath != "" {
-		also := ""
+		also, app := "", ""
 		if legacy != nil {
 			also = " and uses legacy encryption for it"
+			app = " The allowed legacy encryption is saved in the favorite: the app uses it too once it trusts the certificate."
 		}
 		fmt.Fprintf(stdout, "Trusted. openlamt-mcp accepts only this certificate for %q from now on%s. It is saved in %s; "+
-			"the OpenLAMT app keeps its own trusted certificates in the system keychain.\n", fav.DisplayName(), also, pinPath)
+			"the OpenLAMT app keeps its own trusted certificates in the system keychain.%s\n", fav.DisplayName(), also, pinPath, app)
 		return nil
 	}
 	also := ""

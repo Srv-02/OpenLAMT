@@ -175,3 +175,31 @@ func TestStatusBarShowsLegacyEncryption(t *testing.T) {
 		t.Fatalf("status bar %q %q", d.tls.Text, d.tls.color)
 	}
 }
+
+// A consent given while connecting reaches the start window at once: header, switch and a
+// later save in edit mode keep it.
+func TestStartWindowFollowsConsentFromConnect(t *testing.T) {
+	h := newStart(t)
+	s := h.s
+	addFavorites(t, h, favorites.Favorite{Name: "Büro", Host: "device.example.com", Username: "admin", UseTLS: true})
+	h.keys.Set("device.example.com", "admin", "secret-1")
+	h.dev.Legacy = &testLegacyInfo
+	s.conn.askTrustLegacy = func(_, _ string, _ bool, _ amt.LegacyInfo, answer func(bool)) { answer(true) }
+	test.Tap(s.rows[deviceKey("device.example.com", "admin")])
+	test.Tap(s.connectBtn)
+	if cfg := h.waitCfg(t); !cfg.LegacyEncryption {
+		t.Fatalf("%+v", cfg)
+	}
+	h.waitEnded(t)
+	h.waitReload(t)
+	if !s.items[0].LegacyEncryption || !hasText(s.meta, "Legacy encryption") {
+		t.Fatalf("%+v", s.items[0])
+	}
+	test.Tap(s.editBtn)
+	s.name.SetText("Lab")
+	test.Tap(s.editSaveBtn)
+	h.waitReload(t)
+	if !s.items[0].LegacyEncryption {
+		t.Fatal("saving the form dropped the consent")
+	}
+}

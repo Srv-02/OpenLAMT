@@ -177,6 +177,7 @@ func newStartWindow(a fyne.App, mgr *favorites.Manager, keys keychain.Store, con
 	// A password saved while connecting (dialog, "Save password") is also in the keychain when
 	// the attempt was cancelled afterwards, so this is not tied to onOpened.
 	s.conn.onPasswordSaved = func(host, user string) { s.refreshSaved(host, user) }
+	s.conn.onFavoriteChanged = s.reload // the consent to legacy encryption shows in the favorite
 	s.conn.onOpened = func(sess *session.Session, st amt.Status, name string) {
 		if s.formConnected(sess.Config().Host, sess.Config().Username) {
 			s.password.SetText("")

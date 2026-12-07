@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/test"
 
 	"github.com/Srv-02/openlamt/internal/kvm"
@@ -217,7 +218,7 @@ func TestOSKGermanAltGrAndISOKey(t *testing.T) {
 	if iso == nil {
 		t.Fatal("no ISO key on the German keyboard")
 	}
-	if l, _, _, _, _ := iso.face(); l != "|" {
+	if l, _, _, _ := iso.face(); l != "|" {
 		t.Fatalf("ISO key with AltGr shows %q", l)
 	}
 	iso.Tapped(nil)
@@ -225,7 +226,7 @@ func TestOSKGermanAltGrAndISOKey(t *testing.T) {
 	if got := waitInput(t, h.srv, len(want)); !reflect.DeepEqual(got, want) {
 		t.Fatalf("sent %x, want %x", got, want)
 	}
-	if l, _, _, _, _ := iso.face(); l != "<" {
+	if l, _, _, _ := iso.face(); l != "<" {
 		t.Fatalf("after the key the ISO key shows %q", l)
 	}
 	d.setLayout("us")
@@ -256,7 +257,7 @@ func TestOSKCapsAndLockedModifier(t *testing.T) {
 	if !d.osk.model.locked(oskShift) {
 		t.Fatal("double click locks Shift")
 	}
-	if _, look, _, _, _ := shift.face(); look != oskLookLocked {
+	if _, look, _, _ := shift.face(); look != oskLookLocked {
 		t.Fatalf("look %d", look)
 	}
 	tab := oskKeyOf(t, d.oskDock, "Tab")
@@ -413,14 +414,22 @@ func TestKeyboardMenuShowsKeyboardAndBar(t *testing.T) {
 	}
 }
 
-// TestOSKOwnWindow: Undock opens the keyboard in a window of its own; keys typed there go to the
-// session; Dock brings it back below the picture; closing the window switches it off.
+// TestOSKOwnWindow: Undock opens the keyboard in a window of its own with a fixed size; keys
+// typed there go to the session; Dock hides the window, brings the keyboard back below the
+// picture and the device window to the front (closing the window on macOS brought the start
+// window forward); the close button switches the keyboard off the same way; the window closes
+// with the device window.
 func TestOSKOwnWindow(t *testing.T) {
 	h, _ := oskHarness(t)
 	d := h.d
+	raised := 0
+	d.onRaise = func() { raised++ }
 	test.Tap(d.oskDock.buttons[0]) // Undock
-	if d.oskWin == nil || d.oskDock.Visible() || !d.settings.OSKFloating() {
+	if d.oskWin == nil || !d.oskWinShown || d.oskDock.Visible() || !d.settings.OSKFloating() {
 		t.Fatal("Undock must open the window")
+	}
+	if !d.oskWin.FixedSize() {
+		t.Fatal("the keyboard's window must not be resizable (no full screen on macOS)")
 	}
 	sink, ok := d.oskWin.Content().(*fyne.Container).Objects[1].(*oskSink)
 	if !ok || d.oskWin.Canvas().Focused() != sink {
@@ -435,19 +444,111 @@ func TestOSKOwnWindow(t *testing.T) {
 	waitInput(t, h.srv, 4)
 
 	d.setConsoleView(true)
+	if d.oskWinShown || raised != 0 {
+		t.Fatalf("the Console view hides the window without raising the device window (%d): it may come from a boot in the background", raised)
+	}
 	d.setConsoleView(false)
+	if !d.oskWinShown {
+		t.Fatal("the KVM view shows the window again")
+	}
+	w := d.oskWin
+	raised = 0
 	test.Tap(d.oskFloat.buttons[0]) // Dock
-	if d.oskWin != nil || !d.oskDock.Visible() || d.settings.OSKFloating() {
-		t.Fatal("Dock must close the window")
+	if d.oskWin != w || d.oskWinShown || !d.oskDock.Visible() || d.settings.OSKFloating() {
+		t.Fatal("Dock must hide the window, not close it")
+	}
+	if raised != 1 || d.win.Canvas().Focused() != d.view {
+		t.Fatalf("Dock must bring the device window to the front (%d) with the focus on the picture", raised)
 	}
 	test.Tap(d.oskDock.buttons[0])
-	w := d.oskWin
-	w.Close()
-	if d.oskWin != nil || d.settings.OSKShown() || d.oskItem.Checked {
-		t.Fatal("closing the window switches the keyboard off")
+	if d.oskWin != w || !d.oskWinShown || len(d.osk.panels) != 2 {
+		t.Fatalf("Undock must show the same window again (%d panels)", len(d.osk.panels))
 	}
-	if len(d.osk.panels) != 1 {
-		t.Fatalf("%d panels left", len(d.osk.panels))
+	raised = 0
+	d.closeOSKByUser()
+	if d.oskWin != w || d.oskWinShown || d.settings.OSKShown() || d.oskItem.Checked || raised != 1 {
+		t.Fatal("the close button hides the window and switches the keyboard off")
+	}
+	d.win.Close()
+	if d.oskWin != nil || len(d.osk.panels) != 1 {
+		t.Fatalf("the window must close with the device window: %d panels left", len(d.osk.panels))
+	}
+}
+
+// TestOSKNoUndockInMacFullScreen: on macOS full screen docks a floating keyboard and locks
+// Undock with a tooltip that says why; leaving full screen unlocks it, the keyboard stays
+// docked. Elsewhere the keyboard keeps floating in full screen.
+func TestOSKNoUndockInMacFullScreen(t *testing.T) {
+	h, _ := oskHarness(t)
+	d := h.d
+	d.revealHeight = func() float32 { return 0 }
+	test.Tap(d.oskDock.buttons[0]) // Undock
+	d.setFullScreen(true)
+	if !d.oskWinShown || d.oskUndock.Disabled() {
+		t.Fatal("outside macOS the keyboard floats in full screen")
+	}
+	d.setFullScreen(false)
+
+	d.goos = "darwin"
+	raised := 0
+	d.onRaise = func() { raised++ }
+	d.setFullScreen(true)
+	if d.oskWinShown || !d.oskDock.Visible() || d.oskFloating || raised != 1 {
+		t.Fatalf("full screen on macOS must dock the keyboard (window %v, raised %d)", d.oskWinShown, raised)
+	}
+	if !d.settings.OSKFloating() {
+		t.Fatal("docking for full screen is no choice of the user: the stored default stays")
+	}
+	if !d.oskUndock.Disabled() || d.undockHint() != "Undocking is not possible in full screen on macOS" {
+		t.Fatalf("Undock must be locked: %v %q", d.oskUndock.Disabled(), d.undockHint())
+	}
+	test.Tap(d.oskUndock)
+	if d.oskWinShown || d.oskFloating {
+		t.Fatal("a locked Undock does nothing")
+	}
+	d.setFullScreen(false)
+	if d.oskUndock.Disabled() || d.oskWinShown || !d.oskDock.Visible() {
+		t.Fatal("after full screen Undock is free and the keyboard stays docked")
+	}
+}
+
+// TestOSKClickKeepsViewFocus replays what the glfw driver does on a click on the docked
+// keyboard: it takes the focus from the KVM view at the press and at the release, after
+// MouseDown and MouseUp, then taps. The picture must have the focus afterwards, also after a
+// modifier and a click between the keys, so physical keys (Alt+Tab) still reach the session.
+func TestOSKClickKeepsViewFocus(t *testing.T) {
+	h, _ := oskHarness(t)
+	d := h.d
+	c := d.win.Canvas()
+	click := func(o fyne.CanvasObject) {
+		if m, ok := o.(desktop.Mouseable); ok {
+			m.MouseDown(&desktop.MouseEvent{})
+		}
+		c.Unfocus()
+		if m, ok := o.(desktop.Mouseable); ok {
+			m.MouseUp(&desktop.MouseEvent{})
+		}
+		c.Unfocus()
+		o.(fyne.Tappable).Tapped(&fyne.PointEvent{})
+	}
+	d.oskUndock.Disable() // as in full screen on macOS
+	for _, o := range []fyne.CanvasObject{oskKeyOf(t, d.oskDock, "Alt"), oskKeyOf(t, d.oskDock, "Alt"), oskKeyOf(t, d.oskDock, "Esc"), d.oskDock, oskKeyOf(t, d.oskDock, "PrtSc"), d.oskUndock} {
+		c.Focus(d.view)
+		click(o)
+		if c.Focused() != d.view {
+			t.Fatalf("after a click on %T the picture lost the focus: %T", o, c.Focused())
+		}
+	}
+	if d.oskWinShown {
+		t.Fatal("the locked Undock must not undock")
+	}
+	d.view.KeyDown(ev(56, "LeftAlt")) // evdev KEY_LEFTALT
+	d.view.KeyDown(ev(15, "Tab"))     // evdev KEY_TAB
+	d.view.KeyUp(ev(15, "Tab"))
+	d.view.KeyUp(ev(56, "LeftAlt"))
+	want := append(keyMsgs(0xff1b), keyMsg(0xffe9, true), keyMsg(0xff09, true), keyMsg(0xff09, false), keyMsg(0xffe9, false))
+	if got := waitInput(t, h.srv, len(want)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("sent %x, want %x", got, want)
 	}
 }
 

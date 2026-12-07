@@ -143,9 +143,13 @@ type DeviceWindow struct {
 
 	// On-screen keyboard and shortcut bar (device_osk.go, issue #245), only touched on the Fyne thread.
 	osk           *oskKeyboard
-	oskDock       *oskPanel   // below the picture; hidden while off or in its window
-	oskFloat      *oskPanel   // in oskWin; nil while docked or off
-	oskWin        fyne.Window // the keyboard's own window; nil while docked or off
+	oskDock       *oskPanel      // below the picture; hidden while off or in its window
+	oskUndock     *managerButton // Undock in oskDock; locked in full screen on macOS
+	oskFloat      *oskPanel      // in oskWin; nil until the keyboard first floats
+	oskWin        fyne.Window    // the keyboard's own window, hidden while docked or off; nil until it first floats
+	oskWinShown   bool           // oskWin is shown
+	onRaise       func()         // test hook: the device window is brought to the front (raiseWindow)
+	revealHeight  func() float32 // height of what macOS slides down at the top in full screen; nil = oswin
 	shortcuts     *shortcutBar
 	shortcutLayer *fyne.Container // over the picture: the bar and its Add panel
 	// What this window shows: read from the settings when it opens; a change is stored there for

@@ -34,6 +34,9 @@ type managerButton struct {
 	hovered  bool
 	focused  bool
 	onHover  func(in bool) // pointer entered (true) or left; nil = nothing
+	// onTapDisabled runs on a tap while disabled; nil = nothing. The on-screen keyboard hands
+	// the focus back to the KVM view with it.
+	onTapDisabled func()
 }
 
 var (
@@ -59,10 +62,15 @@ func newManagerTextButton(icon icons.Name, text string, fn func()) *managerButto
 func (b *managerButton) SetActive(on bool) { b.active = on; b.Refresh() }
 
 func (b *managerButton) Tapped(*fyne.PointEvent) {
-	if b.Disabled() || b.OnTapped == nil {
+	if b.Disabled() {
+		if b.onTapDisabled != nil {
+			b.onTapDisabled()
+		}
 		return
 	}
-	b.OnTapped()
+	if b.OnTapped != nil {
+		b.OnTapped()
+	}
 }
 
 func (b *managerButton) MouseIn(*desktop.MouseEvent) {

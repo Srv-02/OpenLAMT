@@ -108,7 +108,6 @@ const (
 	ColorNameKeyCap    fyne.ThemeColorName = "openlamt-key-cap"    // #FFFFFF key, shortcut chip
 	ColorNameKeyBorder fyne.ThemeColorName = "openlamt-key-border" // rgba(0,0,0,0.18) border of a key or chip
 	ColorNameKeyHover  fyne.ThemeColorName = "openlamt-key-hover"  // #EEF4FF key under the pointer
-	ColorNameDeadKey   fyne.ThemeColorName = "openlamt-dead-key"   // #B45309 a dead key (accent) on a key
 )
 
 // Design-only text size names.
@@ -282,7 +281,6 @@ var darkColors = map[fyne.ThemeColorName]color.Color{
 	ColorNameKeyCap:           rgb(0x3A3A3D),
 	ColorNameKeyBorder:        white(0.14),
 	ColorNameKeyHover:         rgb(0x45454A),
-	ColorNameDeadKey:          rgb(0xFDBA74),
 }
 
 // lightColors is the light color table (issue #51). Values come from the light design handoff
@@ -398,7 +396,6 @@ var lightColors = map[fyne.ThemeColorName]color.Color{
 	ColorNameKeyCap:           rgb(0xFFFFFF),
 	ColorNameKeyBorder:        black(0.18),
 	ColorNameKeyHover:         rgb(0xEEF4FF),
-	ColorNameDeadKey:          rgb(0xB45309),
 }
 
 // variant is the current theme variant: theme.VariantLight, anything else counts as dark.

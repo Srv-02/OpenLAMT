@@ -335,6 +335,35 @@ func TestCtrlAltDelAndFullScreen(t *testing.T) {
 	}
 }
 
+// TestFullScreenBarBelowMacReveal: on macOS the full screen bar sits below the title bar and
+// menu bar that the system slides down at the top edge (they covered it), with all corners
+// round; elsewhere it stays on the edge. Unmeasured, a standard height is assumed.
+func TestFullScreenBarBelowMacReveal(t *testing.T) {
+	h := newKVMDevice(t, &sessionFake{}, kvmtest.Options{})
+	h.connect(t, true)
+	d := h.d
+	d.revealHeight = func() float32 { return 60 }
+	d.setFullScreen(true)
+	if y, bg := d.bar.Position().Y, d.bar.frame.Objects[0].Position().Y; y != 0 || bg != -barRadius {
+		t.Fatalf("outside macOS the bar is on the top edge: %v, background at %v", y, bg)
+	}
+	d.setFullScreen(false)
+	d.goos = "darwin"
+	d.setFullScreen(true)
+	if y := d.bar.Position().Y; y != 60+barRevealGap {
+		t.Fatalf("bar at %v, want below the reveal", y)
+	}
+	if y := d.bar.frame.Objects[0].Position().Y; y != 0 {
+		t.Fatalf("below the edge the background shows all corners: at %v", y)
+	}
+	d.setFullScreen(false)
+	d.revealHeight = func() float32 { return 0 }
+	d.setFullScreen(true)
+	if y := d.bar.Position().Y; y != macRevealFallback+barRevealGap {
+		t.Fatalf("bar at %v without a measurement", y)
+	}
+}
+
 // containsObject reports whether o is one of the objects of c, or the content of a scroll
 // container among them (the KVM view sits in kvmScroll).
 func containsObject(c *fyne.Container, o fyne.CanvasObject) bool {

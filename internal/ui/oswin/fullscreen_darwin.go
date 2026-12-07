@@ -9,11 +9,12 @@ package oswin
 
 // oswinFullScreenState sets *full to whether the window is in full screen and returns how far, in
 // points, its title bar reaches down over its content view. The title bar is the outermost view
-// around the close button that does not hold the content view: in a normal window, or in full
-// screen while macOS keeps it shown above the content, it ends where the content starts (0); in
-// full screen macOS hides it above the screen (0) and slides it over the content while the
-// pointer is at the top edge. Both rectangles are compared in screen coordinates, because in full
-// screen the title bar lives in a window of its own.
+// around the close button that neither holds the content view nor is as tall as half of it (a
+// view spanning the screen): in a normal window, or in full screen while macOS keeps it shown
+// above the content, it ends where the content starts (0); in full screen macOS hides it above
+// the screen (0) and slides it over the content while the pointer is at the top edge. Both
+// rectangles are compared in screen coordinates, because in full screen the title bar lives in a
+// window of its own.
 static double oswinFullScreenState(uintptr_t w, int *full) {
 	NSWindow *win = (NSWindow *)w;
 	*full = 0;
@@ -26,9 +27,10 @@ static double oswinFullScreenState(uintptr_t w, int *full) {
 	if (content == nil || bar == nil) {
 		return 0;
 	}
-	while ([bar superview] != nil && [[bar superview] superview] != nil &&
-	       ![content isDescendantOf:[bar superview]]) {
-		bar = [bar superview];
+	CGFloat limit = NSHeight([content bounds]) / 2;
+	for (NSView *up = [bar superview]; up != nil && [up superview] != nil &&
+	     ![content isDescendantOf:up] && NSHeight([up bounds]) < limit; up = [up superview]) {
+		bar = up;
 	}
 	NSWindow *barWin = [bar window];
 	if (barWin == nil || ![barWin isVisible] || [barWin alphaValue] <= 0 ||
@@ -37,14 +39,13 @@ static double oswinFullScreenState(uintptr_t w, int *full) {
 	}
 	NSRect c = [win convertRectToScreen:[content convertRect:[content bounds] toView:nil]];
 	NSRect b = [barWin convertRectToScreen:[bar convertRect:[bar bounds] toView:nil]];
-	if (NSHeight(b) <= 0 || NSHeight(b) >= NSHeight(c) / 2) { // not a title bar
+	if (NSHeight(b) <= 0 || NSMaxX(b) <= NSMinX(c) || NSMinX(b) >= NSMaxX(c)) {
 		return 0;
 	}
-	if (NSMaxX(b) <= NSMinX(c) || NSMinX(b) >= NSMaxX(c) || NSMinY(b) >= NSMaxY(c)) {
-		return 0;
-	}
-	// Below the menu bar, which slides down with it, the title bar can reach further than its height.
-	return MIN(NSMaxY(c) - NSMinY(b), NSHeight(c));
+	// Below the menu bar, which slides down with it, the title bar can reach further than its
+	// height; less than half a point is rounding where it ends at the content.
+	double overlap = MIN(NSMaxY(c) - NSMinY(b), NSHeight(c));
+	return overlap < 0.5 ? 0 : overlap;
 }
 */
 import "C"

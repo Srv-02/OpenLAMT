@@ -444,8 +444,8 @@ func TestOSKOwnWindow(t *testing.T) {
 	waitInput(t, h.srv, 4)
 
 	d.setConsoleView(true)
-	if d.oskWinShown {
-		t.Fatal("the Console view hides the window")
+	if d.oskWinShown || raised != 0 {
+		t.Fatalf("the Console view hides the window without raising the device window (%d): it may come from a boot in the background", raised)
 	}
 	d.setConsoleView(false)
 	if !d.oskWinShown {
@@ -531,12 +531,16 @@ func TestOSKClickKeepsViewFocus(t *testing.T) {
 		c.Unfocus()
 		o.(fyne.Tappable).Tapped(&fyne.PointEvent{})
 	}
-	for _, o := range []fyne.CanvasObject{oskKeyOf(t, d.oskDock, "Alt"), oskKeyOf(t, d.oskDock, "Alt"), oskKeyOf(t, d.oskDock, "Esc"), d.oskDock} {
+	d.oskUndock.Disable() // as in full screen on macOS
+	for _, o := range []fyne.CanvasObject{oskKeyOf(t, d.oskDock, "Alt"), oskKeyOf(t, d.oskDock, "Alt"), oskKeyOf(t, d.oskDock, "Esc"), d.oskDock, oskKeyOf(t, d.oskDock, "PrtSc"), d.oskUndock} {
 		c.Focus(d.view)
 		click(o)
 		if c.Focused() != d.view {
 			t.Fatalf("after a click on %T the picture lost the focus: %T", o, c.Focused())
 		}
+	}
+	if d.oskWinShown {
+		t.Fatal("the locked Undock must not undock")
 	}
 	d.view.KeyDown(ev(56, "LeftAlt")) // evdev KEY_LEFTALT
 	d.view.KeyDown(ev(15, "Tab"))     // evdev KEY_TAB

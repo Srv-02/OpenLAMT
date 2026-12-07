@@ -27,8 +27,8 @@ func (d *DeviceWindow) buildOSK() {
 	d.osk.macHost = d.goos == "darwin"
 	d.osk.send = d.sendKeys
 	tip := newTipper()
-	d.oskUndock = newOSKIconButton(tip, icons.Undock, d.undockHint, func() { d.setOSKFloating(true) })
-	hide := newOSKIconButton(tip, icons.Close, staticHint(lang.L("Hide keyboard")), func() { d.setOSKShown(false) })
+	d.oskUndock = newOSKIconButton(tip, icons.Undock, d.undockHint, d.osk.handBack, func() { d.setOSKFloating(true) })
+	hide := newOSKIconButton(tip, icons.Close, staticHint(lang.L("Hide keyboard")), nil, func() { d.setOSKShown(false) })
 	d.oskDock = newOSKPanel(d.osk, tip, false, d.oskUndock, hide)
 	d.shortcuts = newShortcutBar(d.settings, d.osk)
 	d.shortcuts.send = d.sendKeys
@@ -71,10 +71,12 @@ func (d *DeviceWindow) sendKeys(keys []kvm.Key) {
 
 // syncOSK shows the keyboard and the bar as the settings say, in the KVM view: the keyboard
 // docked or in its window, the window hidden in the Console view. The menu items and the Undock
-// symbol (locked while undockAllowed says no) follow.
-func (d *DeviceWindow) syncOSK() {
+// symbol (locked while undockAllowed says no) follow. It reports whether it hid the keyboard's
+// window; callers acting on a click then bring the device window to the front (raiseWindow),
+// not those acting on an event in the background (the Console view after a boot).
+func (d *DeviceWindow) syncOSK() (hid bool) {
 	if d.osk == nil || d.closed {
-		return
+		return false
 	}
 	shown, floating := d.oskShown, d.oskFloating
 	if shown && !floating {
@@ -93,10 +95,10 @@ func (d *DeviceWindow) syncOSK() {
 	case want && d.oskWin == nil:
 		d.openOSKWindow()
 	case want && !d.oskWinShown:
-		d.oskWinShown = true
-		d.oskWin.Show()
+		d.showOSKWindow()
 	case !want && d.oskWinShown:
 		d.hideOSKWindow()
+		hid = true
 	}
 	if d.undockAllowed() {
 		d.oskUndock.Enable()
@@ -111,6 +113,7 @@ func (d *DeviceWindow) syncOSK() {
 	if s, ok := d.kvmStage.(*fyne.Container); ok {
 		s.Refresh()
 	}
+	return hid
 }
 
 // undockAllowed reports whether the keyboard may have a window of its own: not while the device
@@ -151,7 +154,9 @@ func (d *DeviceWindow) syncOSKActive() {
 func (d *DeviceWindow) setOSKShown(on bool) {
 	d.oskShown = on
 	d.settings.SetOSKShown(on)
-	d.syncOSK()
+	if d.syncOSK() {
+		d.raiseWindow()
+	}
 	d.focusView()
 }
 
@@ -160,7 +165,10 @@ func (d *DeviceWindow) setOSKFloating(on bool) {
 	d.oskFloating, d.oskShown = on, true
 	d.settings.SetOSKFloating(on)
 	d.settings.SetOSKShown(true)
-	d.syncOSK()
+	if d.syncOSK() {
+		d.raiseWindow()
+		d.focusView()
+	}
 }
 
 func (d *DeviceWindow) setShortcutBarShown(on bool) {
@@ -179,7 +187,7 @@ func (d *DeviceWindow) setShortcutBarShown(on bool) {
 func (d *DeviceWindow) openOSKWindow() {
 	w := d.app.NewWindow(lang.L("On-Screen Keyboard") + " · " + d.name)
 	tip := newTipper()
-	dock := newOSKIconButton(tip, icons.Dock, staticHint(lang.L("Dock: show the keyboard below the picture again")), func() { d.setOSKFloating(false) })
+	dock := newOSKIconButton(tip, icons.Dock, staticHint(lang.L("Dock: show the keyboard below the picture again")), nil, func() { d.setOSKFloating(false) })
 	p := newOSKPanel(d.osk, tip, true, dock)
 	sink := newOSKSink(d.view, p)
 	bg := style.BindRect(canvas.NewRectangle(nil), style.ColorNameToolbar, "")
@@ -199,8 +207,22 @@ func (d *DeviceWindow) openOSKWindow() {
 	d.oskWin, d.oskFloat, d.oskWinShown = w, p, true
 	w.Show()
 	w.Canvas().Focus(sink)
-	fyne.Do(func() { // once the native windows exist
-		if d.oskWin == w {
+	d.keepOSKAbove()
+}
+
+// showOSKWindow shows the hidden keyboard window again, with the focus on its sink.
+func (d *DeviceWindow) showOSKWindow() {
+	d.oskWinShown = true
+	d.oskWin.Show()
+	d.keepOSKAbove()
+}
+
+// keepOSKAbove asks the system to keep the keyboard's window above the device window, once the
+// native windows exist; again after every show, in case hiding lost it.
+func (d *DeviceWindow) keepOSKAbove() {
+	w := d.oskWin
+	fyne.Do(func() {
+		if d.oskWin == w && d.oskWinShown {
 			oswin.KeepAbove(w, d.win)
 		}
 	})
@@ -211,15 +233,13 @@ func (d *DeviceWindow) closeOSKByUser() {
 	d.setOSKShown(false)
 }
 
-// hideOSKWindow hides the keyboard's window and gives the device window the focus. Hiding, not
-// closing: when Fyne destroys a window on macOS it brings the app's master window (the start
-// window) to the front (glfw driver, window.destroy and focusPreviousWindow).
+// hideOSKWindow hides the keyboard's window. Hiding, not closing: when Fyne destroys a window on
+// macOS it brings the app's master window (the start window) to the front (glfw driver,
+// window.destroy and focusPreviousWindow).
 func (d *DeviceWindow) hideOSKWindow() {
 	d.osk.hideTips()
 	d.oskWinShown = false
 	d.oskWin.Hide()
-	d.raiseWindow()
-	d.focusView()
 }
 
 // raiseWindow brings the device window to the front with the focus.

@@ -143,6 +143,7 @@ func (kb *oskKeyboard) modifierKeys(s oskStateType) []kvm.Key {
 // press is a click on a character or function key (inputview: POINTER_UP of a character key).
 func (kb *oskKeyboard) press(spec oskKeySpec) {
 	if !kb.usable() || spec.off {
+		kb.handBack() // the click took the focus all the same
 		return
 	}
 	s := kb.model.characterKey()
@@ -749,10 +750,12 @@ func (r *oskPanelRenderer) Objects() []fyne.CanvasObject {
 func (r *oskPanelRenderer) Destroy() {}
 
 // newOSKIconButton is a 26 x 24 symbol button of the keyboard's head, with a tooltip; hint is
-// read when the pointer enters, so a locked button can say why.
-func newOSKIconButton(tip *tipper, icon icons.Name, hint func() string, fn func()) *managerButton {
+// read when the pointer enters, so a locked button can say why. A click on the locked button
+// calls back (the glfw driver took the focus from the KVM view); nil = nothing.
+func newOSKIconButton(tip *tipper, icon icons.Name, hint func() string, back, fn func()) *managerButton {
 	b := &managerButton{icon: icon, iconSize: 16, size: fyne.NewSize(26, 24)}
 	b.OnTapped = func() { tip.hide(); fn() }
+	b.onTapDisabled = back
 	b.onHover = func(in bool) {
 		if in {
 			tip.show(b, hint())

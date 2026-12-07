@@ -14,6 +14,13 @@ static double oswinRevealHeight(void) {
 	if (menu <= 0) {
 		menu = [[NSStatusBar systemStatusBar] thickness];
 	}
+	if (@available(macOS 12.0, *)) {
+		// A display with a camera notch has a taller menu bar: at least the notch's inset.
+		NSScreen *screen = [NSScreen mainScreen];
+		if (screen != nil && [screen safeAreaInsets].top > menu) {
+			menu = [screen safeAreaInsets].top;
+		}
+	}
 	NSRect content = NSMakeRect(0, 0, 100, 100);
 	NSRect frame = [NSWindow frameRectForContentRect:content styleMask:NSWindowStyleMaskTitled];
 	return menu + (frame.size.height - content.size.height);

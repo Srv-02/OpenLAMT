@@ -675,7 +675,9 @@ func (d *DeviceWindow) setFullScreen(on bool) {
 	}
 	d.fullScreen = on
 	d.dockForFullScreen()
-	d.syncOSK() // before the switch: the keyboard's window hides while the device window has the focus
+	if d.syncOSK() { // before the switch, docked for macOS full screen (dockForFullScreen)
+		d.raiseWindow()
+	}
 	if on {
 		d.bar.setTop(d.fullScreenBarTop())
 		d.view.setScale(0) // full screen always fits (gesamtdesign: no Scale in the bar)

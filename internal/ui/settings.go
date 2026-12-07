@@ -219,7 +219,8 @@ func (s Settings) SetShortcuts(combos [][]kvm.Key) {
 	s.prefs.SetStringList(prefShortcuts, list)
 }
 
-// OSKShown is whether the on-screen keyboard is shown in the KVM view; off by default.
+// OSKShown is whether the on-screen keyboard is shown in the KVM view of a device window that
+// opens; off by default. These three are the last choice of any window.
 func (s Settings) OSKShown() bool { return s.prefs.BoolWithFallback(prefOSK, false) }
 
 // SetOSKShown stores the check item "On-Screen Keyboard".

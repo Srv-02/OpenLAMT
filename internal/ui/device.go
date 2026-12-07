@@ -148,6 +148,9 @@ type DeviceWindow struct {
 	oskWin        fyne.Window // the keyboard's own window; nil while docked or off
 	shortcuts     *shortcutBar
 	shortcutLayer *fyne.Container // over the picture: the bar and its Add panel
+	// What this window shows: read from the settings when it opens; a change is stored there for
+	// the next windows, the other open windows keep theirs.
+	oskShown, oskFloating, barShown bool
 
 	// KVM state, only touched on the Fyne thread.
 	view                         *kvmView

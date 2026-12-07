@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"image/color"
 	"slices"
 	"time"
@@ -182,10 +183,10 @@ func (b *shortcutBar) items() []fyne.CanvasObject {
 	return append(objs, b.editBtn)
 }
 
-// sendFav sends the i-th combination (not while editing).
-func (b *shortcutBar) sendFav(i int) {
-	if !b.editing && b.active && i < len(b.favs) && b.send != nil {
-		b.send(b.favs[i])
+// sendFav sends a combination of the bar (not while editing).
+func (b *shortcutBar) sendFav(keys []kvm.Key) {
+	if !b.editing && b.active && b.send != nil {
+		b.send(keys)
 	}
 	b.done()
 }
@@ -449,10 +450,6 @@ func (c *shortcutChip) text() string {
 
 func (c *shortcutChip) closable() bool { return c.b.editing && !c.suggestion }
 
-func (c *shortcutChip) index() int {
-	return slices.Index(c.b.chips, c)
-}
-
 func (c *shortcutChip) Tapped(e *fyne.PointEvent) {
 	switch {
 	case c.suggestion:
@@ -462,7 +459,7 @@ func (c *shortcutChip) Tapped(e *fyne.PointEvent) {
 			c.b.remove(c.keys)
 		}
 	default:
-		c.b.sendFav(c.index())
+		c.b.sendFav(c.keys)
 	}
 }
 
@@ -786,6 +783,9 @@ func (a *shortcutAdd) compose(keys []kvm.Key) {
 // submit adds the combination of the field; a field that names no combination is marked.
 func (a *shortcutAdd) submit() {
 	keys, err := kvm.ParseComboWith(a.entry.Text, a.b.kb.parseKeyName)
+	if err == nil && slices.Contains(keys, kvm.PrintScreen) {
+		err = errors.New(lang.L("Not tested with Intel AMT yet."))
+	}
 	if err != nil {
 		a.badText, a.badErr = a.entry.Text, err
 		_ = a.entry.Validate()

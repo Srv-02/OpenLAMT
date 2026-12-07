@@ -22,6 +22,7 @@ import (
 
 // buildOSK creates the keyboard, its docked panel and the shortcut bar. Called from buildKVM.
 func (d *DeviceWindow) buildOSK() {
+	d.oskShown, d.oskFloating, d.barShown = d.settings.OSKShown(), d.settings.OSKFloating(), d.settings.ShortcutBarShown()
 	d.osk = newOSKKeyboard(d.oskLayout())
 	d.osk.macHost = d.goos == "darwin"
 	d.osk.send = d.sendKeys
@@ -74,14 +75,14 @@ func (d *DeviceWindow) syncOSK() {
 	if d.osk == nil || d.closed {
 		return
 	}
-	shown, floating := d.settings.OSKShown(), d.settings.OSKFloating()
+	shown, floating := d.oskShown, d.oskFloating
 	if shown && !floating {
 		d.oskDock.Show()
 	} else {
 		d.osk.hideTips()
 		d.oskDock.Hide()
 	}
-	if d.settings.ShortcutBarShown() {
+	if d.barShown {
 		d.shortcutLayer.Show()
 	} else {
 		d.shortcuts.add.close()
@@ -100,7 +101,7 @@ func (d *DeviceWindow) syncOSK() {
 			d.oskWin.Show()
 		}
 	}
-	d.oskItem.Checked, d.barItem.Checked = shown, d.settings.ShortcutBarShown()
+	d.oskItem.Checked, d.barItem.Checked = shown, d.barShown
 	d.oskItem.Disabled, d.barItem.Disabled = d.consoleView, d.consoleView
 	if d.keyboardPopup != nil {
 		d.keyboardPopup.Refresh()
@@ -121,6 +122,7 @@ func (d *DeviceWindow) syncOSKActive() {
 }
 
 func (d *DeviceWindow) setOSKShown(on bool) {
+	d.oskShown = on
 	d.settings.SetOSKShown(on)
 	d.syncOSK()
 	d.focusView()
@@ -128,12 +130,14 @@ func (d *DeviceWindow) setOSKShown(on bool) {
 
 func (d *DeviceWindow) setOSKFloating(on bool) {
 	d.osk.hideTips()
+	d.oskFloating, d.oskShown = on, true
 	d.settings.SetOSKFloating(on)
 	d.settings.SetOSKShown(true)
 	d.syncOSK()
 }
 
 func (d *DeviceWindow) setShortcutBarShown(on bool) {
+	d.barShown = on
 	d.settings.SetShortcutBarShown(on)
 	d.shortcuts.reload()
 	d.syncOSK()
@@ -160,6 +164,7 @@ func (d *DeviceWindow) openOSKWindow() {
 		if d.oskWin == w { // closed by the user: the keyboard is off
 			d.oskWin = nil
 			d.osk.hideTips()
+			d.oskShown = false
 			d.settings.SetOSKShown(false)
 			d.syncOSK()
 		}
@@ -186,11 +191,11 @@ func (d *DeviceWindow) closeOSKWindow() {
 }
 
 func (d *DeviceWindow) toggleOSK() {
-	d.setOSKShown(!d.settings.OSKShown())
+	d.setOSKShown(!d.oskShown)
 }
 
 func (d *DeviceWindow) toggleShortcutBar() {
-	d.setShortcutBarShown(!d.settings.ShortcutBarShown())
+	d.setShortcutBarShown(!d.barShown)
 }
 
 // oskSink is the content of the keyboard's window: it holds the focus there and hands physical

@@ -146,15 +146,14 @@ func TestOSKRows(t *testing.T) {
 func oskHarness(t *testing.T) (*kvmHarness, *testClock) {
 	t.Helper()
 	k := newKVMDevice(t, &sessionFake{}, kvmtest.Options{})
-	k.d.settings.SetOSKShown(true)
-	k.d.settings.SetShortcutBarShown(true)
+	k.d.setOSKShown(true)
+	k.d.setShortcutBarShown(true)
 	t.Cleanup(func() {
 		k.d.settings.SetOSKShown(false)
 		k.d.settings.SetShortcutBarShown(false)
 		k.d.settings.SetOSKFloating(false)
 		k.d.settings.SetShortcuts(nil)
 	})
-	k.d.syncOSK()
 	k.connect(t, false)
 	return k, oskClock(k.d.osk)
 }
@@ -499,5 +498,45 @@ func TestShortcutsInConfigExport(t *testing.T) {
 	s.ApplySnapshot(snap)
 	if got := s.Shortcuts(); !reflect.DeepEqual(got, [][]kvm.Key{{kvm.MetaLeft, kvm.KeyL}, {kvm.AltLeft, kvm.F4}}) {
 		t.Fatalf("imported %v", got)
+	}
+}
+
+// TestOSKRightModifiersAndCaps: the right Ctrl key goes out as the right one; Caps Lock does
+// nothing while the Add field takes the keys; PrintScreen (untested with AMT) is refused there;
+// the end of the session keeps Caps Lock on, as on the remote computer.
+func TestOSKRightModifiersAndCaps(t *testing.T) {
+	h, _ := oskHarness(t)
+	d := h.d
+	var right *oskKey
+	for _, k := range d.oskDock.board.keys {
+		if k.spec.key == kvm.ControlRight {
+			right = k
+		}
+	}
+	clickMod(right)
+	oskKeyOf(t, d.oskDock, "F5").Tapped(nil)
+	want := keyMsgs(0xffe4, 0xffc2)
+	if got := waitInput(t, h.srv, len(want)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("sent %x, want %x", got, want)
+	}
+
+	b := d.shortcuts
+	test.Tap(b.addBtn)
+	clickMod(oskKeyOf(t, d.oskDock, "Caps"))
+	if d.osk.model.sm.hasState(oskCapsLock) {
+		t.Fatal("Caps Lock must not change while the Add field takes the keys")
+	}
+	b.add.entry.SetText("Ctrl+PrtSc")
+	b.add.submit()
+	if !b.add.open || len(b.favs) != 0 {
+		t.Fatal("PrintScreen must be refused")
+	}
+	b.add.close()
+
+	clickMod(oskKeyOf(t, d.oskDock, "Caps"))
+	clickMod(oskKeyOf(t, d.oskDock, "Shift"))
+	h.disconnect(t)
+	if !d.osk.model.locked(oskCapsLock) || d.osk.model.sm.hasState(oskShift) {
+		t.Fatalf("after the session: state %d", d.osk.model.sm.state)
 	}
 }

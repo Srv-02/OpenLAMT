@@ -66,7 +66,7 @@ func (d *DeviceWindow) buildKeyboardMenu() {
 	d.keyboard = widgets.NewToolbarMenuButton(icons.Keyboard, lang.L("Keyboard"), d.showKeyboardMenu)
 	d.oskItem = fyne.NewMenuItem(lang.L("On-Screen Keyboard"), d.toggleOSK)
 	d.barItem = fyne.NewMenuItem(lang.L("Shortcut Bar"), d.toggleShortcutBar)
-	d.oskItem.Checked, d.barItem.Checked = d.settings.OSKShown(), d.settings.ShortcutBarShown()
+	d.oskItem.Checked, d.barItem.Checked = d.oskShown, d.barShown
 	items := []*fyne.MenuItem{d.oskItem, d.barItem, fyne.NewMenuItemSeparator(),
 		widgets.NewMenuHeading(lang.L("Layout of the remote computer"))}
 	d.layoutItems = map[string]*fyne.MenuItem{}
@@ -104,6 +104,7 @@ func (d *DeviceWindow) showKeyboardMenuAt(btn *widgets.ToolbarButton) {
 		return
 	}
 	d.refreshKeyboardItems()
+	d.shortcuts.reload() // another window or Import Config may have changed the combinations
 	d.keyboardPopup = d.showMenu(btn, d.keyboardMenu, func() { d.keyboardPopup = nil })
 }
 

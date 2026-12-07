@@ -49,10 +49,12 @@ type oskKeyboard struct {
 
 	panels []*oskPanel
 	now    func() time.Time // the clock of double clicks; tests replace it
+	// modKey is the key of each modifier state that goes out: the left or right key clicked last.
+	modKey map[oskStateType]kvm.Key
 }
 
 func newOSKKeyboard(l typing.Layout) *oskKeyboard {
-	kb := &oskKeyboard{now: time.Now}
+	kb := &oskKeyboard{now: time.Now, modKey: map[oskStateType]kvm.Key{}}
 	kb.setLayout(l)
 	return kb
 }
@@ -80,8 +82,12 @@ func (kb *oskKeyboard) setActive(on bool) {
 		return
 	}
 	kb.active = on
-	if !on {
+	if !on { // held and locked modifiers end; Caps Lock stays on, as on the remote computer
+		caps := kb.model.sm.hasState(oskCapsLock)
 		kb.model.sm.reset()
+		if caps {
+			kb.model.changeState(oskCapsLock, true, true, true)
+		}
 	}
 	kb.refresh()
 }
@@ -110,15 +116,20 @@ func (kb *oskKeyboard) done() {
 	}
 }
 
-// modifierKeys are the keys of the modifier states in s, in the order they go down.
-func modifierKeys(s oskStateType) []kvm.Key {
+// modifierKeys are the keys of the modifier states in s, in the order they go down: the key
+// clicked for the state (right Ctrl, right Win, right Shift), else the left one.
+func (kb *oskKeyboard) modifierKeys(s oskStateType) []kvm.Key {
 	var keys []kvm.Key
 	for _, m := range []struct {
 		s oskStateType
 		k kvm.Key
 	}{{oskCtrl, kvm.ControlLeft}, {oskAlt, kvm.AltLeft}, {oskAltGr, kvm.AltRight}, {oskShift, kvm.ShiftLeft}, {oskMeta, kvm.MetaLeft}} {
 		if s&m.s != 0 {
-			keys = append(keys, m.k)
+			k := m.k
+			if c, ok := kb.modKey[m.s]; ok {
+				k = c
+			}
+			keys = append(keys, k)
 		}
 	}
 	return keys
@@ -130,7 +141,7 @@ func (kb *oskKeyboard) press(spec oskKeySpec) {
 		return
 	}
 	s := kb.model.characterKey()
-	keys := append(modifierKeys(s), spec.key)
+	keys := append(kb.modifierKeys(s), spec.key)
 	switch {
 	case kb.compose != nil:
 		kb.compose(keys)
@@ -143,16 +154,19 @@ func (kb *oskKeyboard) press(spec oskKeySpec) {
 	kb.done()
 }
 
-// modifierDown, modifierUp and modifierDouble are the pointer events of a modifier key.
-func (kb *oskKeyboard) modifierDown(s oskStateType) {
-	if kb.usable() {
+// modifierDown, modifierUp and modifierDouble are the pointer events of a modifier key k.
+// Caps Lock does nothing while the Add field takes the keys: it would not reach the remote
+// computer, and the legends would show the wrong case afterwards.
+func (kb *oskKeyboard) modifierDown(s oskStateType, k kvm.Key) {
+	if kb.usable() && !(s == oskCapsLock && kb.compose != nil) {
+		kb.modKey[s] = k
 		kb.model.modifierDown(s)
 		kb.done()
 	}
 }
 
 func (kb *oskKeyboard) modifierUp(s oskStateType) {
-	if !kb.usable() {
+	if !kb.usable() || s == oskCapsLock && kb.compose != nil {
 		return
 	}
 	chording := kb.model.sm.isChording(s)
@@ -311,7 +325,7 @@ func (k *oskKey) MouseDown(*desktop.MouseEvent) {
 		k.kb.modifierDouble(k.state())
 		return
 	}
-	k.kb.modifierDown(k.state())
+	k.kb.modifierDown(k.state(), k.spec.key)
 }
 
 func (k *oskKey) MouseUp(*desktop.MouseEvent) { k.release() }

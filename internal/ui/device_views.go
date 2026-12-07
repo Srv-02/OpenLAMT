@@ -55,8 +55,8 @@ func (d *DeviceWindow) buildViewControls() {
 func (d *DeviceWindow) buildStage() fyne.CanvasObject {
 	letterbox := style.BindRect(canvas.NewRectangle(nil), style.ColorNameLetterbox, "")
 	picture := container.NewStack(letterbox, d.kvmArea, d.buildEmptyState(), d.shortcutLayer)
-	d.oskDock.Hidden = !d.settings.OSKShown() || d.settings.OSKFloating()
-	d.shortcutLayer.Hidden = !d.settings.ShortcutBarShown()
+	d.oskDock.Hidden = !d.oskShown || d.oskFloating
+	d.shortcutLayer.Hidden = !d.barShown
 	d.kvmStage = container.New(oskDockLayout{}, picture, d.oskDock)
 	bg := style.BindRect(canvas.NewRectangle(nil), style.ColorNameConsole, "")
 	d.consoleStage = container.NewStack()

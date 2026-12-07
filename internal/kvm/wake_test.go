@@ -119,15 +119,16 @@ func TestWakeSequenceOnBlackScreen(t *testing.T) {
 	}
 }
 
-// The first two F15 go out whatever the screen shows (the first one may be lost, a screen saver
-// is not black); from then on a picture stops the rest.
+// The first three F15 go out whatever the screen shows (AMT drops keys in the first second of a
+// session, a screen saver is not black); from then on a picture stops the rest.
 func TestWakeStopsWhenScreenShowsPicture(t *testing.T) {
 	for _, tc := range []struct {
 		awakeAt time.Duration
 		want    []sentKey
 	}{
-		{1 * ms, []sentKey{f15(0), f15(500 * ms)}},
-		{2 * time.Second, []sentKey{f15(0), f15(500 * ms), f15(1500 * ms)}},                 // the third F15 woke it
+		{1 * ms, []sentKey{f15(0), f15(500 * ms), f15(1500 * ms)}},
+		{1 * time.Second, []sentKey{f15(0), f15(500 * ms), f15(1500 * ms)}},                 // the third F15 still goes out
+		{2 * time.Second, []sentKey{f15(0), f15(500 * ms), f15(1500 * ms)}},                 // the third F15 woke it: no fourth
 		{4 * time.Second, []sentKey{f15(0), f15(500 * ms), f15(1500 * ms), f15(3000 * ms)}}, // no Control
 	} {
 		w := newFakeWaker()
@@ -149,7 +150,7 @@ func TestWakeStopsWhenScreenSizeChanges(t *testing.T) {
 	w := newFakeWaker()
 	w.resizeAt = 1 * time.Second
 	w.run(context.Background())
-	checkSent(t, w, f15(0), f15(500*ms))
+	checkSent(t, w, f15(0), f15(500*ms), f15(1500*ms))
 }
 
 func TestWakeStopsAtUserInput(t *testing.T) {
@@ -157,6 +158,7 @@ func TestWakeStopsAtUserInput(t *testing.T) {
 		inputAt time.Duration
 		want    []sentKey
 	}{
+		{1 * time.Second, []sentKey{f15(0), f15(500 * ms)}}, // stops the always-sent keys too
 		{2 * time.Second, []sentKey{f15(0), f15(500 * ms), f15(1500 * ms)}},
 		{4 * time.Second, []sentKey{f15(0), f15(500 * ms), f15(1500 * ms), f15(3000 * ms)}}, // no Control
 	} {
@@ -290,14 +292,14 @@ func TestWakeClientBlackScreen(t *testing.T) {
 	}
 }
 
-// A picture stops the rest after the first two F15.
+// A picture stops the rest after the first three F15.
 func TestWakeClientPicture(t *testing.T) {
 	c, srv := dialUpdates(t, redUpdate())
 	Wake(context.Background(), c, shortPlan())
 	if c.ScreenBlack() {
 		t.Fatal("the red frame counts as black")
 	}
-	if got, want := keysUpToMarker(t, c, srv), wakePairs(wakeKeysym, wakeKeysym); !slices.EqualFunc(got, want, bytes.Equal) {
+	if got, want := keysUpToMarker(t, c, srv), wakePairs(wakeKeysym, wakeKeysym, wakeKeysym); !slices.EqualFunc(got, want, bytes.Equal) {
 		t.Fatalf("keys %x, want %x", got, want)
 	}
 }

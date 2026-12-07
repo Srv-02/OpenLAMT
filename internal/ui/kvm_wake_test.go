@@ -43,9 +43,9 @@ func isKeyPair(keys [][]byte, sym uint32) bool {
 // isWakePair reports one wake key F15, pressed and released.
 func isWakePair(keys [][]byte) bool { return isKeyPair(keys, 0xffcc) }
 
-// isWakeTwice reports two wake keys, each pressed and released: a screen with a picture.
-func isWakeTwice(keys [][]byte) bool {
-	return len(keys) == 4 && isWakePair(keys[:2]) && isWakePair(keys[2:])
+// isWakeThrice reports three wake keys, each pressed and released: a screen with a picture.
+func isWakeThrice(keys [][]byte) bool {
+	return len(keys) == 6 && isWakePair(keys[:2]) && isWakePair(keys[2:4]) && isWakePair(keys[4:])
 }
 
 // isWakeSequence reports the whole wake sequence of a black screen: F15 four times, then
@@ -86,15 +86,15 @@ func TestKVMConnectWakesBlackScreen(t *testing.T) {
 	h.disconnect(t)
 }
 
-// A screen that shows a picture gets the first two wake keys only.
+// A screen that shows a picture gets the first three wake keys only.
 func TestKVMConnectWakeStopsAtPicture(t *testing.T) {
 	setWakePlan(t, 20*time.Millisecond)
 	h := newKVMDevice(t, &sessionFake{}, kvmtest.Options{})
 	h.d.wake = wakeScreen
 	h.connect(t, true)
-	waitInput(t, h.srv, 4)
+	waitInput(t, h.srv, 6)
 	uiSleep(150 * time.Millisecond)
-	if keys := keysPerConnection(h.srv); len(keys) != 1 || !isWakeTwice(keys[0]) {
+	if keys := keysPerConnection(h.srv); len(keys) != 1 || !isWakeThrice(keys[0]) {
 		t.Fatalf("keys %x", keys)
 	}
 	h.disconnect(t)

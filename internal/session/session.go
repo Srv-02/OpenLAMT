@@ -28,6 +28,7 @@ type Device interface {
 	RefuseAsleep(op string) error
 	PowerStates() ([]power.PowerState, error)
 	Fingerprint() string
+	LegacyEncryption() bool
 	OpenKVM(ctx context.Context, quality kvm.Quality, prompt amt.ConsentPrompt) (*kvm.Client, error)
 	OpenIDER(ctx context.Context, img ider.Image, start ider.StartMode, prompt amt.ConsentPrompt) (*ider.Client, error)
 	NextBootFromISO() error
@@ -60,7 +61,7 @@ type Session struct {
 }
 
 // Open connects and reads the status once to verify the password. The returned Config
-// carries the confirmed fingerprint. The only requirement is that Status returns without an
+// carries the confirmed fingerprint and whether legacy encryption is allowed. The only requirement is that Status returns without an
 // error: a part the account may not read is reported in Status.Denied, and AMT answers such a
 // refusal only after the Digest login succeeded, while wrong credentials give 401 (ErrAuth).
 func Open(ctx context.Context, cfg amt.Config, prompt amt.TrustPrompt, connect ConnectFunc) (*Session, amt.Status, error) {
@@ -69,6 +70,7 @@ func Open(ctx context.Context, cfg amt.Config, prompt amt.TrustPrompt, connect C
 		return nil, amt.Status{}, err
 	}
 	cfg.Fingerprint = dev.Fingerprint()
+	cfg.LegacyEncryption = dev.LegacyEncryption()
 	s := &Session{cfg: cfg, dev: dev}
 	st, err := s.Status()
 	if err != nil {

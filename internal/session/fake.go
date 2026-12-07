@@ -22,6 +22,9 @@ type Fake struct {
 	StatusErr error
 	PowerErr  error
 	FP        string
+	// Legacy makes the fake a device that only supports legacy encryption: ConnectFake asks a
+	// LegacyPrompt as amt.Connect does, or fails with *amt.LegacyRequiredError.
+	Legacy    *amt.LegacyInfo
 	PowerGate chan struct{}
 	KVMGate   chan struct{} // OpenKVM waits for it after a successful dial and returns the session even if ctx was cancelled meanwhile
 
@@ -75,6 +78,7 @@ type Fake struct {
 	bootConsents int
 	asleepChecks int
 	configs      []amt.Config
+	legacyOn     bool
 	qualities    []kvm.Quality
 	busy         atomic.Int32
 	maxBusy      atomic.Int32
@@ -193,6 +197,9 @@ func (f *Fake) StatesCalls() int { f.mu.Lock(); defer f.mu.Unlock(); return f.st
 
 func (f *Fake) Fingerprint() string { f.mu.Lock(); defer f.mu.Unlock(); return f.FP }
 
+// LegacyEncryption reports whether the last ConnectFake allowed legacy encryption.
+func (f *Fake) LegacyEncryption() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.legacyOn }
+
 // CloseIdleConnections counts the calls (see IdleClosed).
 func (f *Fake) CloseIdleConnections() { f.idleClosed.Add(1) }
 
@@ -254,14 +261,40 @@ func (f *Fake) SetStatusErr(err error) { f.mu.Lock(); f.StatusErr = err; f.mu.Un
 // SetStatus changes the result of later Status calls.
 func (f *Fake) SetStatus(st amt.Status) { f.mu.Lock(); f.St = st; f.mu.Unlock() }
 
-// ConnectFake records cfg; TLS without pin asks prompt with f.FP.
+// ConnectFake records cfg; TLS without pin asks prompt with f.FP. With f.Legacy and no stored
+// consent (cfg.LegacyEncryption with a pin) it asks for legacy encryption as amt.Connect does.
 func ConnectFake(f *Fake) ConnectFunc {
 	return func(_ context.Context, cfg amt.Config, prompt amt.TrustPrompt) (Device, error) {
 		f.mu.Lock()
 		f.configs = append(f.configs, cfg)
-		fp := f.FP
+		fp, info := f.FP, f.Legacy
 		f.mu.Unlock()
-		if cfg.UseTLS && strings.TrimSpace(cfg.Fingerprint) == "" {
+		pinned := strings.TrimSpace(cfg.Fingerprint) != ""
+		legacy := cfg.UseTLS && pinned && cfg.LegacyEncryption
+		if cfg.UseTLS && info != nil && !legacy {
+			lp, ok := prompt.(amt.LegacyPrompt)
+			if !ok {
+				return nil, &amt.LegacyRequiredError{Host: cfg.Host, Info: *info, Fingerprint: fp}
+			}
+			var yes bool
+			var err error
+			if pinned {
+				yes, err = lp.ConfirmLegacy(cfg.Host, *info)
+			} else {
+				yes, err = lp.ConfirmTrustLegacy(cfg.Host, fp, *info)
+			}
+			if err != nil {
+				return nil, err
+			}
+			if !yes {
+				return nil, amt.ErrTrustDeclined
+			}
+			legacy, pinned = true, true
+		}
+		f.mu.Lock()
+		f.legacyOn = legacy
+		f.mu.Unlock()
+		if cfg.UseTLS && !pinned {
 			if prompt == nil {
 				return nil, amt.ErrTrustDeclined
 			}

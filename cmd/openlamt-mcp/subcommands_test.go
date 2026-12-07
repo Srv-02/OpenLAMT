@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -435,3 +436,105 @@ func TestRunServesPinsFromTheFile(t *testing.T) {
 		t.Fatalf("code=%d pinned=%v stderr=%q", code, pinned, stderr.String())
 	}
 }
+
+var legacyInfo = amt.LegacyInfo{Version: tls.VersionTLS12, CipherSuite: tls.TLS_RSA_WITH_AES_128_GCM_SHA256, AMTVersion: "12.0.95"}
+
+// legacyFetch is a device that only supports legacy encryption and presents fp.
+func legacyFetch(fp string) func(context.Context, string) (string, error) {
+	return func(context.Context, string) (string, error) {
+		return "", &amt.LegacyRequiredError{Host: "lab.example.com", Info: legacyInfo, Fingerprint: fp}
+	}
+}
+
+func favoriteNamed(t *testing.T, name string) favorites.Favorite {
+	t.Helper()
+	path, _ := favorites.DefaultPath()
+	list, err := favorites.NewStore(path).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range list {
+		if f.DisplayName() == name {
+			return f
+		}
+	}
+	t.Fatalf("no favorite %q", name)
+	return favorites.Favorite{}
+}
+
+// TestTrustSubcommandLegacyNewDevice: one question pins the certificate and allows legacy
+// encryption together; no stores neither.
+func TestTrustSubcommandLegacyNewDevice(t *testing.T) {
+	dir := isolate(t)
+	saveFavorites(t, dir, labTLS)
+	want := strings.Repeat("ab", 32)
+	keys := keychain.NewMemory()
+
+	term := &fakeTerminal{tty: true, line: "n"}
+	code, stdout, _ := runSub(t, []string{"trust", "Lab Server"}, deps{keys: keys, term: term, fetchFP: legacyFetch(want)})
+	if code != 1 || len(term.prompts) != 1 || term.prompts[0] != "Trust this certificate and allow legacy encryption? [y/N] " {
+		t.Fatalf("code=%d prompts=%q", code, term.prompts)
+	}
+	for _, s := range []string{"This device only supports legacy encryption.", "Device:     Intel AMT 12.0.95 (reported by the device)",
+		"Connection: TLS 1.2 · TLS_RSA_WITH_AES_128_GCM_SHA256", "checks the certificate as usual", "no forward secrecy"} {
+		if !strings.Contains(stdout, s) {
+			t.Errorf("output lacks %q:\n%s", s, stdout)
+		}
+	}
+	if _, err := keys.GetFingerprint("lab.example.com", "admin"); !errors.Is(err, keychain.ErrNotFound) || favoriteNamed(t, "Lab Server").LegacyEncryption {
+		t.Fatal("stored after no")
+	}
+
+	term = &fakeTerminal{tty: true, line: "y"}
+	code, stdout, stderr := runSub(t, []string{"trust", "Lab Server"}, deps{keys: keys, term: term, fetchFP: legacyFetch(want)})
+	if code != 0 || !strings.Contains(stdout, "and use legacy encryption for it") {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if pin, _ := keys.GetFingerprint("lab.example.com", "admin"); pin != want || !favoriteNamed(t, "Lab Server").LegacyEncryption {
+		t.Fatalf("pin %q, consent %v", pin, favoriteNamed(t, "Lab Server").LegacyEncryption)
+	}
+
+	// Both stored: nothing to ask.
+	term = &fakeTerminal{tty: true, line: "y"}
+	if code, stdout, _ = runSub(t, []string{"trust", "Lab Server"}, deps{keys: keys, term: term, fetchFP: legacyFetch(want)}); code != 0 ||
+		!strings.Contains(stdout, "trusted already") || len(term.prompts) != 0 {
+		t.Fatalf("again: code=%d prompts=%q", code, term.prompts)
+	}
+}
+
+// TestTrustSubcommandLegacyPinnedDevice: a pinned device asks only for legacy encryption.
+func TestTrustSubcommandLegacyPinnedDevice(t *testing.T) {
+	dir := isolate(t)
+	saveFavorites(t, dir, labTLS)
+	want := strings.Repeat("ab", 32)
+	keys := keychain.NewMemory()
+	keys.SetFingerprint("lab.example.com", "admin", want)
+	term := &fakeTerminal{tty: true, line: "y"}
+	code, stdout, stderr := runSub(t, []string{"trust", "Lab Server"}, deps{keys: keys, term: term, fetchFP: legacyFetch(want)})
+	if code != 0 || len(term.prompts) != 1 || term.prompts[0] != `Allow legacy encryption for "Lab Server"? [y/N] ` ||
+		!strings.Contains(stdout, "trusted already") || !strings.Contains(stdout, "Allowed.") {
+		t.Fatalf("code=%d prompts=%q stdout=%q stderr=%q", code, term.prompts, stdout, stderr)
+	}
+	if !favoriteNamed(t, "Lab Server").LegacyEncryption {
+		t.Fatal("consent not stored")
+	}
+}
+
+// TestTrustSubcommandLegacyPinFailure: a pin that cannot be written takes the consent back.
+func TestTrustSubcommandLegacyPinFailure(t *testing.T) {
+	dir := isolate(t)
+	saveFavorites(t, dir, labTLS)
+	term := &fakeTerminal{tty: true, line: "y"}
+	code, _, stderr := runSub(t, []string{"trust", "Lab Server"}, deps{keys: pinFails{keychain.NewMemory()}, term: term, fetchFP: legacyFetch(strings.Repeat("ab", 32))})
+	if code != 1 || !strings.Contains(stderr, "cannot write") {
+		t.Fatalf("code=%d stderr=%q", code, stderr)
+	}
+	if favoriteNamed(t, "Lab Server").LegacyEncryption {
+		t.Fatal("consent stored without the pin")
+	}
+}
+
+// pinFails is a keychain whose pins cannot be written.
+type pinFails struct{ *keychain.Memory }
+
+func (pinFails) SetFingerprint(string, string, string) error { return errors.New("keychain locked") }

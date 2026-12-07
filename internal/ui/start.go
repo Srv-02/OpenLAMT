@@ -103,7 +103,7 @@ type StartWindow struct {
 	detail   fyne.CanvasObject   // the whole detail pane
 	advanced *fyne.Container     // heading and Advanced card
 	card1    *widgets.FormCard   // Host, Name, Username, Password
-	card2    *widgets.FormCard   // Use TLS, Save password
+	card2    *widgets.FormCard   // Use TLS, Allow legacy encryption, Save password
 	card3    *widgets.FormCard   // Advanced: layout, quality, reset fingerprint
 	values   map[string]*widget.Label
 
@@ -115,6 +115,8 @@ type StartWindow struct {
 	host, name, user, password    *widget.Entry
 	passwordEye                   fyne.CanvasObject // the password entry's revealer
 	useTLS, savePassword, resetFP *widgets.Switch
+	legacy                        *widgets.Switch // "Allow legacy encryption" (issue #244), orange when on
+	editLegacy                    bool            // the favorite's consent when edit mode opened
 	layoutSel, qualitySel         *widget.Select
 	autoSel                       *widget.Select // KVM auto-connect override: Default, On, Off
 	editQuality                   string         // the favorite's quality when edit mode opened
@@ -125,6 +127,10 @@ type StartWindow struct {
 	editSaveBtn, editCancelBtn    *widget.Button
 	status                        *widget.Label
 	activity                      *widget.Activity
+
+	// confirmLegacy asks with the orange warning before the switch turns legacy encryption on
+	// for the favorite name on host; replaced in tests.
+	confirmLegacy func(name, host string, answer func(bool))
 
 	open map[string]*DeviceWindow // key: deviceKey(host, user)
 	busy map[string]string        // attempts in progress, value: display name
@@ -658,7 +664,14 @@ func (s *StartWindow) buildDetail() {
 	s.useTLS.SetChecked(true)
 	s.savePassword = widgets.NewSwitch(nil)
 	s.savePassword.SetChecked(true)
-	s.resetFP = widgets.NewSwitch(nil)
+	s.resetFP = widgets.NewSwitch(func(bool) {
+		if s.mode == modeEdit {
+			s.showDetail() // the note that the reset takes the consent to legacy encryption along
+		}
+	})
+	s.legacy = widgets.NewSwitch(s.legacyChanged)
+	s.legacy.OnColor = theme.ColorNameWarning
+	s.confirmLegacy = func(name, host string, answer func(bool)) { s.showLegacyConfirm(name, host, answer) }
 
 	s.connectBtn = widgets.NewPrimaryButton(lang.L("Connect"), icons.GetStroke(icons.Connect, icons.White, 2), s.connectSelectedOrForm)
 	s.connectBtn.IconTrailing = true
@@ -822,6 +835,8 @@ func (s *StartWindow) setMode(m detailMode) {
 		s.useTLS.SetChecked(f.UseTLS)
 		s.savePassword.SetChecked(s.editSaved)
 		s.resetFP.SetChecked(false)
+		s.legacy.SetChecked(f.LegacyEncryption)
+		s.editLegacy = f.LegacyEncryption
 		s.layoutSel = newLayoutSelect(lang.L("Default"), f.Layout)
 		s.editLayout = layoutChoiceOf(f.Layout)
 		s.qualitySel = newQualitySelect(f.QualityChoice())
@@ -920,8 +935,10 @@ func (s *StartWindow) showDetail() {
 		}
 		s.useTLS.SetChecked(f.UseTLS)
 		s.savePassword.SetChecked(saved)
+		s.legacy.SetChecked(f.LegacyEncryption)
 		s.useTLS.Disable()
 		s.savePassword.Disable()
+		s.legacy.Disable()
 		s.refreshStatusRow()
 		s.card1.SetRows(
 			widgets.NewFormRow(lang.L("Status"), s.statusLine),
@@ -939,6 +956,7 @@ func (s *StartWindow) showDetail() {
 	case modeEdit:
 		s.useTLS.Enable()
 		s.savePassword.Enable()
+		s.legacy.Enable()
 		rows := []fyne.CanvasObject{
 			widgets.NewFormRow(lang.L("Host/IP"), s.host),
 			widgets.NewFormRow(lang.L("Name"), s.name),
@@ -956,18 +974,28 @@ func (s *StartWindow) showDetail() {
 			s.user.Enable()
 		}
 		s.card1.SetRows(rows...)
-		s.card3.SetRows(
+		rows3 := []fyne.CanvasObject{
 			widgets.NewFormRow(lang.L("Keyboard"), s.layoutSel),
 			widgets.NewFormRow(lang.L("KVM quality"), s.qualitySel),
 			widgets.NewFormRow(lang.L("KVM auto-connect"), s.autoSel),
 			widgets.NewIconRow(icons.Lock, lang.L("Reset fingerprint"), s.resetFP),
-		)
+		}
+		if s.resetFP.Checked() && s.legacy.Checked() {
+			rows3 = append(rows3, cardNote(lang.L("Also removes “Allow legacy encryption”."), false))
+		}
+		s.card3.SetRows(rows3...)
 		s.advanced.Show()
 	case modeLocal:
 		s.advanced.Hide()
 	}
 	// Quick Connect has no "Save password" switch: Save as favorite stores an entered password.
 	rows2 := []fyne.CanvasObject{widgets.NewIconRow(icons.Lock, lang.L("Use TLS"), s.useTLS)}
+	if s.mode == modeView || s.mode == modeEdit {
+		rows2 = append(rows2, widgets.NewIconRow(icons.Warning, lang.L("Allow legacy encryption"), s.legacy))
+		if s.mode == modeEdit && s.legacy.Checked() {
+			rows2 = append(rows2, cardNote(lang.L("This device only supports legacy encryption without forward secrecy. If you turn it off, OpenLAMT asks again at the next connection."), true))
+		}
+	}
 	if s.mode != modeNew {
 		rows2 = append(rows2, widgets.NewIconRow(icons.Key, lang.L("Save password in keychain"), s.savePassword))
 	}
@@ -1118,10 +1146,18 @@ func (s *StartWindow) refreshMeta() {
 				add(text(string(r.st.ControlMode)))
 			}
 		}
-		if f.UseTLS {
+		switch {
+		case f.UseTLS && f.LegacyEncryption:
+			// The person allowed legacy encryption (issue #244): lock and semibold text in orange.
+			lock := widgets.NewSymbol(icons.Get(icons.Lock, icons.WarningIcon), 13)
+			t := style.BindText(canvas.NewText(lang.L("Legacy encryption"), nil), style.ColorNameWarningIcon)
+			t.TextSize = style.Size(style.SizeNameMetadataText)
+			t.TextStyle.Bold = true
+			add(container.New(layout.NewCustomPaddedHBoxLayout(4), container.NewCenter(lock), t))
+		case f.UseTLS:
 			lock := widgets.NewSymbol(icons.Get(icons.Lock, icons.Secondary), 13)
 			add(container.New(layout.NewCustomPaddedHBoxLayout(4), container.NewCenter(lock), text(lang.L("TLS"))))
-		} else {
+		default:
 			add(text(lang.L("Without TLS")))
 		}
 	}
@@ -1333,7 +1369,12 @@ func (s *StartWindow) saveEdit() {
 	}
 	edited := favorites.Favorite{Name: s.name.Text, Host: host, Username: user, UseTLS: s.useTLS.Checked(),
 		Layout: selectedLayout(s.layoutSel), Quality: selectedQuality(s.qualitySel), AutoConnect: selectedAutoConnect(s.autoSel),
-		ReverseWheel: f.ReverseWheel} // set in the device window's Scale menu, not in the form
+		ReverseWheel: f.ReverseWheel, // set in the device window's Scale menu, not in the form
+		// A switch left alone keeps the stored consent, which a connection may have given meanwhile.
+		LegacyEncryption: f.LegacyEncryption}
+	if s.legacy.Checked() != s.editLegacy {
+		edited.LegacyEncryption = s.legacy.Checked()
+	}
 	pw := passwordChange{keep: true}
 	switch {
 	case s.savePassword.Checked() && s.password.Text != "":
@@ -1342,6 +1383,51 @@ func (s *StartWindow) saveEdit() {
 		pw = passwordChange{remove: true}
 	}
 	s.edit(f, edited, s.resetFP.Checked(), pw)
+}
+
+// legacyChanged follows the switch "Allow legacy encryption" in edit mode: turning it on asks
+// with the orange warning first (Cancel turns it off again), turning it off is free.
+func (s *StartWindow) legacyChanged(on bool) {
+	if s.mode != modeEdit {
+		return
+	}
+	f, ok := s.selected()
+	if !on || !ok {
+		s.showDetail()
+		return
+	}
+	s.confirmLegacy(f.DisplayName(), f.Host, func(yes bool) {
+		if !yes {
+			s.legacy.SetChecked(false) // calls legacyChanged again, which refreshes
+			return
+		}
+		if s.mode == modeEdit {
+			s.showDetail()
+		}
+	})
+}
+
+// showLegacyConfirm is the orange warning before legacy encryption is turned on by hand.
+func (s *StartWindow) showLegacyConfirm(name, host string, answer func(bool)) {
+	showOrangeConfirm(s.win, orangeSpec{
+		host: host, device: deviceLabel(name, host),
+		title:     lang.L("Allow legacy encryption for {{.Name}}?", map[string]any{"Name": name}),
+		warning:   lang.L("Turn it on only for a device whose firmware supports nothing newer. OpenLAMT then also offers TLS 1.0 and 1.1 and RSA key exchange: such a connection has no forward secrecy and uses older ciphers. A device that supports current encryption keeps using it."),
+		button:    lang.L("Allow"),
+		onConfirm: func(amt.Confirmation) { answer(true) },
+		onCancel:  func() { answer(false) },
+	})
+}
+
+// cardNote is a note row of a form card: the orange warning box, or a secondary text.
+func cardNote(text string, warning bool) fyne.CanvasObject {
+	var note fyne.CanvasObject
+	if warning {
+		note, _ = warningBox(false, "", text)
+	} else {
+		note = richLine(textSeg(text, style.ColorNameTextSecondary, false))
+	}
+	return container.New(layout.NewCustomPaddedLayout(0, 8, 14, 14), note)
 }
 
 // passwordChange is what saving edit mode does with the keychain password.

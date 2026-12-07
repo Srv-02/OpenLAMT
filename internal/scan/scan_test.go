@@ -305,3 +305,26 @@ func TestScanFiltersIPMIPongs(t *testing.T) {
 		t.Error("PortsClosed is wrong")
 	}
 }
+
+// Old firmware that only supports RSA key exchange (AMT up to CSME 15.0.2x) or TLS 1.0 still
+// shows its version: the banner is read with legacy encryption.
+func TestServerHeaderOfOldFirmware(t *testing.T) {
+	for name, srvTLS := range map[string]*tls.Config{
+		"TLS 1.2 RSA": {MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12,
+			CipherSuites: []uint16{tls.TLS_RSA_WITH_AES_128_GCM_SHA256, tls.TLS_RSA_WITH_AES_128_CBC_SHA}},
+		"TLS 1.0": {MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS10, CipherSuites: []uint16{tls.TLS_RSA_WITH_AES_128_CBC_SHA}},
+	} {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Server", "Intel(R) Active Management Technology 12.0.95")
+		}))
+		srv.TLS = srvTLS
+		srv.StartTLS()
+		s := &Scanner{Timeout: 2 * time.Second}
+		port := srv.Listener.Addr().(*net.TCPAddr).Port
+		got := s.serverHeader(context.Background(), netip.MustParseAddr("127.0.0.1"), port, true)
+		if ParseServerVersion(got) != "12.0" {
+			t.Errorf("%s: Server header %q", name, got)
+		}
+		srv.Close()
+	}
+}

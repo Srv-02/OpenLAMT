@@ -119,7 +119,8 @@ type Options struct {
 }
 
 // Build collects the file. The fingerprints come from the keychain, one per favorite; a
-// favorite without a pin gets none, a keychain that fails aborts the export.
+// favorite without a pin gets none, a keychain that fails aborts the export. The consent to
+// legacy encryption goes only with an exported pin: it counts only together with one.
 func Build(favs []favorites.Favorite, keys keychain.Store, o Options) (File, error) {
 	f := File{Format: Format, Version: Version, App: o.App, Exported: o.Now.UTC().Format(time.RFC3339), Favorites: []Favorite{}}
 	if o.Favorites {
@@ -133,6 +134,9 @@ func Build(favs []favorites.Favorite, keys keychain.Store, o Options) (File, err
 				case !errors.Is(err, keychain.ErrNotFound):
 					return File{}, &favorites.KeychainError{Err: err}
 				}
+			}
+			if e.Fingerprint == "" {
+				e.LegacyEncryption = false
 			}
 			f.Favorites = append(f.Favorites, e)
 		}
@@ -313,11 +317,23 @@ func Plan(f File, existing []favorites.Favorite) Preview {
 
 // Import merges the favorites of f into mgr (see favorites.Manager.Merge); it returns the
 // added and the skipped ones and those whose imported pin was dropped because another pin is
-// already stored.
+// already stored. The consent to legacy encryption comes only with the imported pin: a favorite
+// without one, or whose pin was dropped, is added without it.
 func Import(mgr *favorites.Manager, f File) (added, skipped, pinConflicts []favorites.Favorite, err error) {
 	items := make([]favorites.Incoming, 0, len(f.Favorites))
 	for _, fav := range f.Favorites {
-		items = append(items, favorites.Incoming{Favorite: fav.Favorite, Fingerprint: fav.Fingerprint})
+		in := favorites.Incoming{Favorite: fav.Favorite, Fingerprint: fav.Fingerprint}
+		if in.Fingerprint == "" {
+			in.Favorite.LegacyEncryption = false
+		}
+		items = append(items, in)
 	}
-	return mgr.Merge(items)
+	added, skipped, pinConflicts, err = mgr.Merge(items)
+	var errs []error
+	for _, c := range pinConflicts {
+		if c.LegacyEncryption {
+			errs = append(errs, mgr.SetLegacyEncryption(c.Host, c.Username, false))
+		}
+	}
+	return added, skipped, pinConflicts, errors.Join(append([]error{err}, errs...)...)
 }

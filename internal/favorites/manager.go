@@ -77,7 +77,8 @@ func (m *Manager) Find(host, username string) (Favorite, bool, error) {
 
 // Upsert adds f or replaces the entry with the same host/username. An empty f.Layout,
 // f.Quality or f.AutoConnect keeps the value already stored for that entry; the stored
-// ReverseWheel always stays (SetReverseWheel changes it).
+// ReverseWheel and LegacyEncryption always stay (SetReverseWheel and SetLegacyEncryption change
+// them), as the pin does.
 func (m *Manager) Upsert(f Favorite) error {
 	unlock, err := m.lockWrite()
 	if err != nil {
@@ -98,7 +99,7 @@ func (m *Manager) Upsert(f Favorite) error {
 		if f.AutoConnect == "" {
 			f.AutoConnect = list[i].AutoConnect
 		}
-		f.ReverseWheel = list[i].ReverseWheel
+		f.ReverseWheel, f.LegacyEncryption = list[i].ReverseWheel, list[i].LegacyEncryption
 		list[i] = f
 	} else {
 		list = append(list, f)
@@ -129,9 +130,9 @@ func (m *Manager) Add(f Favorite) error {
 
 // Update applies change to the favorite host/username and saves it; it returns the favorite as
 // saved. The new host and username must not belong to another favorite (ErrExists) and the name
-// must stay unique (ErrNameExists). A new host or username deletes the certificate pin and the
-// password of the old login: unlike Edit, the password does not move, because it belonged to the
-// device the favorite pointed to before. File first, keychain second; keychain failures (other
+// must stay unique (ErrNameExists). A new host or username deletes the certificate pin, the
+// consent to legacy encryption and the password of the old login: unlike Edit, the password does
+// not move, because it belonged to the device the favorite pointed to before. File first, keychain second; keychain failures (other
 // than ErrNotFound) return *KeychainError.
 func (m *Manager) Update(host, username string, change func(*Favorite)) (Favorite, error) {
 	unlock, err := m.lockWrite()
@@ -152,6 +153,9 @@ func (m *Manager) Update(host, username string, change func(*Favorite)) (Favorit
 	moved := f.Host != host || f.Username != username
 	if moved && index(list, f.Host, f.Username) >= 0 {
 		return Favorite{}, ErrExists
+	}
+	if moved {
+		f.LegacyEncryption = false // goes with the pin
 	}
 	if nameTaken(list, f.DisplayName(), i) {
 		return Favorite{}, ErrNameExists
@@ -208,9 +212,9 @@ func (m *Manager) SetQuality(host, username, quality string) error {
 
 // Edit replaces the favorite identified by host/username with f, the layout override included
 // the KVM auto-connect override and the KVM quality override (empty removes each: the global
-// setting applies). If host or username change, the stored fingerprint is deleted and the
-// password moves to the new key. resetFingerprint deletes the fingerprint even when the key is
-// unchanged. File first, keychain second; keychain failures (other than ErrNotFound) return
+// setting applies). If host or username change, the stored fingerprint and the consent to legacy
+// encryption are deleted and the password moves to the new key. resetFingerprint deletes the
+// fingerprint and the consent even when the key is unchanged. File first, keychain second; keychain failures (other than ErrNotFound) return
 // *KeychainError.
 func (m *Manager) Edit(host, username string, f Favorite, resetFingerprint bool) error {
 	unlock, err := m.lockWrite()
@@ -229,6 +233,9 @@ func (m *Manager) Edit(host, username string, f Favorite, resetFingerprint bool)
 	moved := f.Host != host || f.Username != username
 	if moved && index(list, f.Host, f.Username) >= 0 {
 		return ErrExists
+	}
+	if moved || resetFingerprint {
+		f.LegacyEncryption = false // goes with the pin
 	}
 	list[i] = f // Layout, Quality and AutoConnect as given: empty removes the override, the global setting applies
 	if err := m.store.Save(list); err != nil {
@@ -329,6 +336,12 @@ func (m *Manager) SetAutoConnect(host, username, choice string) error {
 // ErrNotFound if the device is not a favorite.
 func (m *Manager) SetReverseWheel(host, username string, on bool) error {
 	return m.setField(host, username, func(f *Favorite) { f.ReverseWheel = on })
+}
+
+// SetLegacyEncryption stores the consent to legacy encryption of the favorite host/username. It
+// returns ErrNotFound if the device is not a favorite.
+func (m *Manager) SetLegacyEncryption(host, username string, on bool) error {
+	return m.setField(host, username, func(f *Favorite) { f.LegacyEncryption = on })
 }
 
 // setField applies change to the favorite host/username and saves the file.

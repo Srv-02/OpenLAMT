@@ -190,6 +190,7 @@ var errorExceptions = map[string]string{
 	"typing.ErrNotSendable":     "unreachable: type_clipboard.go only sends plans with typeable characters",
 	"typing.ErrUnknownLayout":   "unreachable: resolveLayout only returns known layouts",
 	"amt.RedirectionOffError":   "only openlamt-mcp sets Config.NeverEnable (read_only); the app never gets it",
+	"amt.LegacyRequiredError":   "the app's trust prompt is an amt.LegacyPrompt and asks instead; only openlamt-mcp and the status probe (neutral dot) get it",
 	"session.ErrUnsupported":    "a capability that only a test double lacks; *amt.Device implements every one (compile-time checks)",
 	"session.ErrRootNotRemoved": "only joined with the boot error of BootFromFile: describe words the cause and the leftover root (describeRootLeft, describeBoot for a sleeping device) and never says \"Nothing was changed\"",
 	"bootserve.ErrClosed":       "the window closed the boot server; device_boot.go shows nothing",

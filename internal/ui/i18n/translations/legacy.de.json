@@ -1,0 +1,20 @@
+{
+  "Legacy encryption": "Veraltete Verschlüsselung",
+  "Allow legacy encryption": "Veraltete Verschlüsselung erlauben",
+  "Trust and Allow": "Vertrauen und erlauben",
+  "This device only supports legacy encryption": "Dieses Gerät beherrscht nur veraltete Verschlüsselung",
+  "Its firmware is too old for the encryption OpenLAMT uses by default. OpenLAMT can connect anyway and checks the certificate as usual.": "Seine Firmware ist zu alt für die Verschlüsselung, die OpenLAMT standardmäßig nutzt. OpenLAMT kann trotzdem verbinden und prüft das Zertifikat wie gewohnt.",
+  "The connection has no forward secrecy and uses older ciphers: someone who records it and later gets the device’s key could read it.": "Die Verbindung hat keine Forward Secrecy und nutzt ältere Verfahren: Wer sie mitschneidet und später an den Schlüssel des Geräts kommt, kann sie lesen.",
+  "The connection uses an outdated TLS version, has no forward secrecy and uses older ciphers: someone who records it and later gets the device’s key could read it.": "Die Verbindung nutzt eine veraltete TLS-Version, hat keine Forward Secrecy und nutzt ältere Verfahren: Wer sie mitschneidet und später an den Schlüssel des Geräts kommt, kann sie lesen.",
+  "Device: {{.Version}} (reported by the device)": "Gerät: {{.Version}} (Angabe des Geräts)",
+  "Connection: {{.Connection}}": "Verbindung: {{.Connection}}",
+  "The device cannot do better. A firmware update from the maker of the PC or board may help.": "Das Gerät kann es nicht besser. Ein Firmware-Update vom Hersteller des PCs oder Boards kann helfen.",
+  "If you trust it, OpenLAMT remembers the certificate and the legacy encryption for this device. It warns you if the certificate ever changes.": "Wenn du ihm vertraust, merkt sich OpenLAMT das Zertifikat und die veraltete Verschlüsselung für dieses Gerät. Es warnt dich, falls sich das Zertifikat jemals ändert.",
+  "If you trust it, OpenLAMT accepts both for this connection only. Save the device as a favorite so that OpenLAMT remembers them.": "Wenn du ihm vertraust, akzeptiert OpenLAMT beides nur für diese Verbindung. Speichere das Gerät als Favorit, damit sich OpenLAMT beides merkt.",
+  "Allow legacy encryption for {{.Name}}?": "Veraltete Verschlüsselung für {{.Name}} erlauben?",
+  "The device presents the certificate you trusted. It only supports legacy encryption, which OpenLAMT no longer uses by default. OpenLAMT can connect anyway.": "Das Gerät zeigt das Zertifikat, dem du vertraust. Es beherrscht nur veraltete Verschlüsselung, die OpenLAMT standardmäßig nicht mehr nutzt. OpenLAMT kann trotzdem verbinden.",
+  "OpenLAMT remembers your choice for this favorite. You can turn it off in its settings.": "OpenLAMT merkt sich deine Wahl für diesen Favoriten. Du kannst sie in seinen Einstellungen abschalten.",
+  "This device only supports legacy encryption without forward secrecy. If you turn it off, OpenLAMT asks again at the next connection.": "Dieses Gerät beherrscht nur veraltete Verschlüsselung ohne Forward Secrecy. Schaltest du sie ab, fragt OpenLAMT beim nächsten Verbinden erneut.",
+  "Also removes “Allow legacy encryption”.": "Entfernt auch „Veraltete Verschlüsselung erlauben“.",
+  "Turn it on only for a device whose firmware supports nothing newer. OpenLAMT then also offers TLS 1.0 and 1.1 and RSA key exchange: such a connection has no forward secrecy and uses older ciphers. A device that supports current encryption keeps using it.": "Schalte sie nur für ein Gerät ein, dessen Firmware nichts Neueres beherrscht. OpenLAMT bietet dann auch TLS 1.0 und 1.1 und RSA-Schlüsselaustausch an: Eine solche Verbindung hat keine Forward Secrecy und nutzt ältere Verfahren. Ein Gerät, das aktuelle Verschlüsselung beherrscht, nutzt sie weiter."
+}

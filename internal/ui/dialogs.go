@@ -39,6 +39,80 @@ func showTrustDialog(parent fyne.Window, host, fp string, remembered bool, answe
 	})
 }
 
+// showTrustLegacyDialog is showTrustDialog for a device that only supports legacy encryption
+// (issue #244, design board "Variante A"): the orange box below the fingerprint says what the
+// connection gives up, and "Trust and Allow" pins the certificate and allows legacy encryption
+// together. Enter does not confirm, Cancel has the focus.
+func showTrustLegacyDialog(parent fyne.Window, host, fp string, remembered bool, info amt.LegacyInfo, answer func(bool)) *panel {
+	return showPanel(parent, panelSpec{
+		noEnter:  true,
+		title:    lang.L("Trust this device?"),
+		action:   lang.L("Trust and Allow"),
+		cancel:   lang.L("Cancel"),
+		onAction: func() { answer(true) },
+		onCancel: func() { answer(false) },
+	}, func(p *panel) []fyne.CanvasObject {
+		intro := widget.NewLabel(lang.L("OpenLAMT is connecting to {{.Host}} for the first time. The device presents this certificate (SHA-256):", map[string]any{"Host": host}))
+		intro.Wrapping = fyne.TextWrapWord
+		text := lang.L("Its firmware is too old for the encryption OpenLAMT uses by default. OpenLAMT can connect anyway and checks the certificate as usual.") +
+			" " + legacyLoss(info)
+		box, _ := warningBoxSegs(false, legacySegs(lang.L("This device only supports legacy encryption"), text, info, style.ColorNameWarningText)...)
+		outro := widget.NewLabel(lang.L("If you trust it, OpenLAMT remembers the certificate and the legacy encryption for this device. It warns you if the certificate ever changes."))
+		if !remembered {
+			outro.SetText(lang.L("If you trust it, OpenLAMT accepts both for this connection only. Save the device as a favorite so that OpenLAMT remembers them."))
+		}
+		outro.Wrapping = fyne.TextWrapWord
+		return []fyne.CanvasObject{intro, fingerprintBlock(fp), box, outro}
+	})
+}
+
+// showLegacyDialog asks whether to allow legacy encryption for the favorite name, whose pinned
+// certificate the device presented (design board "Gerät schon vertraut"): an orange tile above
+// the title as in "Send the password without TLS?"; Enter does not confirm, Cancel has the focus.
+func showLegacyDialog(parent fyne.Window, name string, info amt.LegacyInfo, answer func(bool)) *panel {
+	return showPanel(parent, panelSpec{
+		icon: icons.Warning, tone: toneWarning, tileAbove: true, noEnter: true,
+		title:    lang.L("Allow legacy encryption for {{.Name}}?", map[string]any{"Name": name}),
+		action:   lang.L("Allow"),
+		cancel:   lang.L("Cancel"),
+		onAction: func() { answer(true) },
+		onCancel: func() { answer(false) },
+	}, func(p *panel) []fyne.CanvasObject {
+		text := lang.L("The device presents the certificate you trusted. It only supports legacy encryption, which OpenLAMT no longer uses by default. OpenLAMT can connect anyway.") +
+			" " + legacyLoss(info)
+		msg := richLine(legacySegs("", text, info, style.ColorNameControlText)...)
+		outro := widget.NewLabel(lang.L("OpenLAMT remembers your choice for this favorite. You can turn it off in its settings."))
+		outro.Wrapping = fyne.TextWrapWord
+		return []fyne.CanvasObject{msg, outro}
+	})
+}
+
+// legacyLoss says what a connection with legacy encryption gives up; a TLS version below 1.2
+// is named too.
+func legacyLoss(info amt.LegacyInfo) string {
+	if info.OldVersion() {
+		return lang.L("The connection uses an outdated TLS version, has no forward secrecy and uses older ciphers: someone who records it and later gets the device’s key could read it.")
+	}
+	return lang.L("The connection has no forward secrecy and uses older ciphers: someone who records it and later gets the device’s key could read it.")
+}
+
+// legacySegs is the text of the legacy encryption dialogs in the color c: an optional semibold
+// heading, text, the device and connection lines and the way out. The device line is left out
+// when the device does not name its version.
+func legacySegs(heading, text string, info amt.LegacyInfo, c fyne.ThemeColorName) []*widget.TextSegment {
+	var segs []*widget.TextSegment
+	if heading != "" {
+		segs = append(segs, textSeg(heading+"\n", c, true))
+	}
+	lines := text + "\n\n"
+	if info.AMTVersion != "" {
+		lines += lang.L("Device: {{.Version}} (reported by the device)", map[string]any{"Version": "Intel AMT " + info.AMTVersion}) + "\n"
+	}
+	lines += lang.L("Connection: {{.Connection}}", map[string]any{"Connection": info.Connection()}) + "\n\n" +
+		lang.L("The device cannot do better. A firmware update from the maker of the PC or board may help.")
+	return append(segs, textSeg(lines, c, false))
+}
+
 // fingerprintBlock shows a fingerprint as four monospace lines of eight bytes each, so it fits
 // a narrow dialog and can be compared group by group.
 func fingerprintBlock(fp string) fyne.CanvasObject {

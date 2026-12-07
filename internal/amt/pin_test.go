@@ -56,7 +56,7 @@ func TestPinVerifier(t *testing.T) {
 func TestFetchFingerprint(t *testing.T) {
 	ts := httptest.NewTLSServer(http.NotFoundHandler())
 	defer ts.Close()
-	got, err := fetchFingerprint(context.Background(), ts.Listener.Addr().String(), nil)
+	got, err := fetchFingerprint(context.Background(), ts.Listener.Addr().String(), false, nil)
 	if err != nil || got != fingerprintOf(ts.Certificate().Raw) {
 		t.Fatalf("got %q, %v", got, err)
 	}
@@ -80,7 +80,7 @@ func TestFetchFingerprintTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err = fetchFingerprint(ctx, ln.Addr().String(), nil)
+	_, err = fetchFingerprint(ctx, ln.Addr().String(), false, nil)
 	if err == nil || time.Since(start) > 2*time.Second {
 		t.Fatalf("err = %v after %v", err, time.Since(start))
 	}

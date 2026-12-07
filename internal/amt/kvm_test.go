@@ -223,7 +223,7 @@ func TestOpenKVM_TLSPinnedDial(t *testing.T) {
 	fp := fingerprintOf(cert.Certificate[0])
 	d := newDevice(&fakeWSMan{routes: kvmRoutes()}, fp)
 	d.cfg = Config{Host: "device.example.com", Username: "admin", Password: "pw", UseTLS: true, dialContext: dialToAddr(srv.Addr)}
-	d.tlsCfg = tlsConfigFor("device.example.com", fp)
+	d.tlsCfg = tlsConfigFor("device.example.com", fp, false)
 	c, err := d.OpenKVM(context.Background(), kvm.QualityLow, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -239,7 +239,7 @@ func TestOpenKVM_WrongPinFails(t *testing.T) {
 	srv := kvmtest.Start(t, kvmtest.Options{Username: "admin", Password: "pw", TLS: &tls.Config{Certificates: []tls.Certificate{cert}}})
 	d := newDevice(&fakeWSMan{routes: kvmRoutes()}, "")
 	d.cfg = Config{Host: "device.example.com", Username: "admin", Password: "pw", UseTLS: true, dialContext: dialToAddr(srv.Addr)}
-	d.tlsCfg = tlsConfigFor("device.example.com", strings.Repeat("00", 32))
+	d.tlsCfg = tlsConfigFor("device.example.com", strings.Repeat("00", 32), false)
 	_, err := d.OpenKVM(context.Background(), kvm.QualityHigh, nil)
 	var fe *FingerprintMismatchError
 	if !errors.As(err, &fe) {

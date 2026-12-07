@@ -469,20 +469,20 @@ func TestManagerShots(t *testing.T) {
 	shot("manager-settings.png")
 }
 
-// At the default size (1000×660) the detail pane shows header and every card without
-// scrolling, also in edit mode with the four-row Advanced card; the spacing shrinks for that
-// (detailLayout). A lower window scrolls. Name and metadata line are 4 px apart (ManagerA.html).
+// At the default size (1000×760, newStartWindow) the detail pane shows header and every card
+// without scrolling, also in edit mode with the four-row Advanced card and the note under "Allow
+// legacy encryption"; the spacing shrinks for that (detailLayout). A lower window scrolls. Name and metadata line are 4 px apart (ManagerA.html).
 func TestDetailFitsDefaultWindow(t *testing.T) {
 	h := newStart(t)
 	s := h.s
 	s.app.Settings().SetTheme(style.Theme{})
 	addFavorites(t, h, favorites.Favorite{Name: "Lab-Server", Host: "192.0.2.10", Username: "admin", UseTLS: true})
 	test.Tap(s.rows[deviceKey("192.0.2.10", "admin")])
-	s.win.Resize(fyne.NewSize(1000, 660))
+	s.win.Resize(fyne.NewSize(1000, 760))
 	fits := func(what string) {
 		t.Helper()
 		bottom := s.advanced.Position().Y + s.advanced.Size().Height
-		if s.win.Padded() || s.scroller.Size().Height != 660-style.FormRowHeight || s.cards.MinSize().Height > s.scroller.Size().Height ||
+		if s.win.Padded() || s.scroller.Size().Height != 760-style.FormRowHeight || s.cards.MinSize().Height > s.scroller.Size().Height ||
 			bottom > s.scroller.Size().Height || !s.card3.Visible() {
 			t.Fatalf("%s: content %v, Advanced ends at %v, viewport %v", what, s.cards.MinSize(), bottom, s.scroller.Size())
 		}
@@ -490,6 +490,9 @@ func TestDetailFitsDefaultWindow(t *testing.T) {
 	fits("view")
 	test.Tap(s.editBtn)
 	fits("edit")
+	s.confirmLegacy = func(_, _ string, answer func(bool)) { answer(true) }
+	test.Tap(s.legacy)
+	fits("edit with legacy encryption")
 	heading := s.cards.Objects[0].(*fyne.Container).Objects[1].(*fyne.Container)
 	if line := heading.Objects[1]; s.title.Position().Y+s.title.Size().Height+headingGap != line.Position().Y {
 		t.Fatalf("title %v+%v, metadata line %v", s.title.Position(), s.title.Size(), line.Position())

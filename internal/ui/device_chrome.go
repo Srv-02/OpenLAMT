@@ -289,9 +289,9 @@ func (d *DeviceWindow) buildEmptyState() fyne.CanvasObject {
 	d.emptyBtnBox = container.New(layout.NewCustomPaddedLayout(emptyButtonGap, 0, 0, 0), container.NewCenter(d.emptyBtn))
 	d.emptyBox = container.New(layout.NewCustomPaddedVBoxLayout(emptyGap),
 		tile, title, container.New(&fixedWidthLayout{width: emptyTextWidth}, d.emptyText), d.emptyBtnBox)
-	// The override pins the design theme for the custom text color (test apps use Fyne's).
+	// The design theme is pinned for the custom text color (test apps use Fyne's).
 	d.emptyCenter = container.NewCenter(d.emptyBox)
-	d.emptyState = container.NewThemeOverride(d.emptyCenter, overrideTheme)
+	d.emptyState = pinDesignTheme(d.emptyCenter)
 	return d.emptyState
 }
 

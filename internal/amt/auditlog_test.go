@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/device-management-toolkit/go-wsman-messages/v2/pkg/wsman/amt/auditlog"
 )
 
 // auditRecord builds one AMT_AuditLog record in device format (big-endian fields, see
@@ -207,18 +205,11 @@ func TestAuditLogTruncatedRecord(t *testing.T) {
 	}
 }
 
-func TestAuditLogLibraryDecoderPanics(t *testing.T) {
-	// AppID 16 / EventID 5 with ex data {2} indexes {"Intel AMT", "MEBx"}[2] in the library decoder.
+func TestAuditLogUnknownMEBxIndex(t *testing.T) {
+	// AppID 16 / EventID 5 with ex data {2} indexes past {"Intel AMT", "MEBx"}; the library
+	// decoder panicked on this before v2.52.1 and now names it "Unknown".
 	ex := []byte{2}
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Error("library decoder no longer panics for app 16, event 5, ex {2}: pick another combination")
-			}
-		}()
-		auditlog.GetAuditLogExtendedDataString(16, 5, string(ex))
-	}()
-
+	const want = "User attempted to access Unknown with invalid credentials."
 	d, _ := auditDevice(func(string) ([]byte, error) {
 		return auditXML(0, 3,
 			auditRecord(16, 0, 0, []byte("user1"), auditBase, "192.0.2.10", nil),
@@ -230,10 +221,10 @@ func TestAuditLogLibraryDecoderPanics(t *testing.T) {
 	if err != nil || len(got) != 3 {
 		t.Fatalf("got %d entries, %v", len(got), err)
 	}
-	bad := got[1]
-	if bad.Details != "" || bad.AppID != 16 || bad.EventID != 5 || bad.Initiator != "user1" || bad.Address != "192.0.2.10" ||
-		bad.Event != "ACL Access with Invalid Credentials" {
-		t.Errorf("panicking record %+v", bad)
+	rec := got[1]
+	if rec.Details != want || rec.AppID != 16 || rec.EventID != 5 || rec.Initiator != "user1" || rec.Address != "192.0.2.10" ||
+		rec.Event != "ACL Access with Invalid Credentials" {
+		t.Errorf("record %+v", rec)
 	}
 	if got[0].Details == "" || got[2].Details == "" {
 		t.Errorf("neighbours lost their details: %+v / %+v", got[0], got[2])

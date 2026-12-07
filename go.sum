@@ -44,8 +44,8 @@ github.com/danieljoos/wincred v1.2.3 h1:v7dZC2x32Ut3nEfRH+vhoZGvN72+dQ/snVXo/vMF
 github.com/danieljoos/wincred v1.2.3/go.mod h1:6qqX0WNrS4RzPZ1tnroDzq9kY3fu1KwE7MRLQK4X0bs=
 github.com/dchest/jsmin v1.0.0 h1:Y2hWXmGZiRxtl+VcTksyucgTlYxnhPzTozCwx9gy9zI=
 github.com/dchest/jsmin v1.0.0/go.mod h1:AVBIund7Mr7lKXT70hKT2YgL3XEXUaUk5iw9DZ8b0Uc=
-github.com/device-management-toolkit/go-wsman-messages/v2 v2.51.2 h1:4SP29pjzyegSf4Jl97nV8/EuS02Cj04/XSVHqr+maq0=
-github.com/device-management-toolkit/go-wsman-messages/v2 v2.51.2/go.mod h1:1CwXpsKcv4JRlFyPvbv3g30LB1cwIA/4rtKyO5KgrKc=
+github.com/device-management-toolkit/go-wsman-messages/v2 v2.52.2 h1:TJ+dcxmAACbh1fwXQpqt8itpigXYXxU7QrxOw8moVSs=
+github.com/device-management-toolkit/go-wsman-messages/v2 v2.52.2/go.mod h1:1CwXpsKcv4JRlFyPvbv3g30LB1cwIA/4rtKyO5KgrKc=
 github.com/device-management-toolkit/rpc-go/v2 v2.48.3-0.20261117055616-85e0074587c3 h1:GIuV84gdB4x5KPtyVJRX9vW1j6uSwW2qNorQVaU9Lho=
 github.com/device-management-toolkit/rpc-go/v2 v2.48.3-0.20261117055616-85e0074587c3/go.mod h1:qLii14G6FJzN+s3PGLukcfPGl9207YRM+RrgCoIXMJM=
 github.com/ebitengine/purego v0.11.2 h1:WWiTx8rD8zYdOwSj8O/NiNbsOvSAgJMTlyV1XlbUSeU=

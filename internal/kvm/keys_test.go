@@ -142,3 +142,13 @@ func TestKeyForKeysymRejectsShiftedAndUnknown(t *testing.T) {
 		}
 	}
 }
+
+// The ISO key has no X11 keysym: AMT takes Intel's code (MeshCommander), measured on AMT 16.1.
+func TestIntlBackslashUsesIntelCode(t *testing.T) {
+	if s, ok := Keysym(IntlBackslash, false); !ok || s != 0x17170056 {
+		t.Fatalf("IntlBackslash = %#x ok=%v", s, ok)
+	}
+	if k, ok := KeyForKeysym(0x17170056); !ok || k != IntlBackslash {
+		t.Fatalf("KeyForKeysym = %v ok=%v", k, ok)
+	}
+}

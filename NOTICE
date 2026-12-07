@@ -16,7 +16,13 @@ It uses and includes code derived from the following projects:
   (KVM client code, IDE-R client code (AMTIDER.ts, IDERDataProcessor.ts, Constants.ts) and Serial-over-LAN client code (AMTRedirector.ts) ported from TypeScript to Go at commit e1eb6980963b1e59df45e05edf94b68dd5c36920; ported files are marked in their header)
 - MeshCommander, Ylian Saint-Hilaire and contributors, Apache License 2.0
   https://github.com/Ylianst/MeshCommander
-  (KVM session logic ported from amt-desktop-0.0.2.js and index.html; IDE-R behavior cross-checked against amt-ider-ws-0.0.1.js; Serial-over-LAN behavior cross-checked against amt-redir-ws-0.1.0.js; ported files are marked in their header)
+  (KVM session logic ported from amt-desktop-0.0.2.js and index.html; IDE-R behavior cross-checked against amt-ider-ws-0.0.1.js; Serial-over-LAN behavior cross-checked against amt-redir-ws-0.1.0.js; Intel's key code of the ISO key left of Z (0x17170056) taken from amt-desktop-0.0.2.js; ported files are marked in their header)
+- Google Input Tools (inputview of the ChromeOS virtual keyboard), Copyright 2014 The ChromeOS
+  IME Authors, Apache License 2.0
+  https://chromium.googlesource.com/chromium/src/+/refs/tags/58.0.3029.1/third_party/google_input_tools/
+  (the modifier and level logic of the on-screen keyboard, ported from JavaScript to Go from
+  statetype.js, statemanager.js, controller.js, pointeractionbundle.js, charactermodel.js and
+  characterkey.js; the ported file is marked in its header)
 - Fyne, Copyright (C) 2018 Fyne.io developers, BSD 3-Clause License
   https://github.com/fyne-io/fyne
 - go-keyring, Copyright (c) 2016 Zalando SE, MIT License

@@ -29,11 +29,11 @@ func TestScanCodesPerOS(t *testing.T) {
 		{"windows", false, 0x11C, kvm.NumpadEnter}, {"windows", false, 0x01D, kvm.ControlLeft}, {"windows", false, 0x11D, kvm.ControlRight},
 		{"windows", false, 0x038, kvm.AltLeft}, {"windows", false, 0x138, kvm.AltRight}, {"windows", false, 0x15B, kvm.MetaLeft},
 		{"windows", false, 0x153, kvm.Delete}, {"windows", false, 0x053, kvm.NumpadDecimal}, {"windows", false, 0x045, kvm.Pause},
-		{"windows", false, 0x145, kvm.NumLock}, {"windows", false, 0x137, kvm.PrintScreen}, {"windows", false, 0x056, kvm.KeyUnknown},
+		{"windows", false, 0x145, kvm.NumLock}, {"windows", false, 0x137, kvm.PrintScreen}, {"windows", false, 0x056, kvm.IntlBackslash},
 		{"linux", true, 30, kvm.KeyA}, {"linux", true, 21, kvm.KeyY}, {"linux", true, 44, kvm.KeyZ},
 		{"linux", true, 2, kvm.Digit1}, {"linux", true, 79, kvm.Numpad1}, {"linux", true, 28, kvm.Enter},
 		{"linux", true, 96, kvm.NumpadEnter}, {"linux", true, 125, kvm.MetaLeft}, {"linux", true, 100, kvm.AltRight},
-		{"linux", true, 1, kvm.Escape}, {"linux", true, 86, kvm.KeyUnknown}, {"linux", true, 0, kvm.KeyUnknown},
+		{"linux", true, 1, kvm.Escape}, {"linux", true, 86, kvm.IntlBackslash}, {"linux", false, 94, kvm.IntlBackslash}, {"linux", true, 0, kvm.KeyUnknown},
 		{"linux", false, 38, kvm.KeyA}, {"linux", false, 29, kvm.KeyY}, {"linux", false, 52, kvm.KeyZ},
 		{"linux", false, 10, kvm.Digit1}, {"linux", false, 9, kvm.Escape}, {"linux", false, 36, kvm.Enter},
 		{"linux", false, 133, kvm.MetaLeft}, {"linux", false, 7, kvm.KeyUnknown},
@@ -65,7 +65,8 @@ func TestLinuxWaylandProbeRunsOnce(t *testing.T) {
 
 // Every key of the US layout that kvm.Key names must be reachable from all three tables.
 func TestAllTablesCoverEveryKVMKey(t *testing.T) {
-	skip := map[string]map[kvm.Key]bool{} // none: every kvm.Key is on every platform
+	// macOS reports the ISO key with the code of another key on ISO keyboards (macKeys)
+	skip := map[string]map[kvm.Key]bool{"darwin": {kvm.IntlBackslash: true}}
 	tables := map[string][]kvm.Key{"darwin": macKeys[:], "linux": evdevKeys[:]}
 	win := make([]kvm.Key, 0, len(winKeys))
 	for _, k := range winKeys {

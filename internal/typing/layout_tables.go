@@ -1,6 +1,7 @@
 // Code generated from the XKB symbol data (facts only: which character a key produces); DO NOT EDIT.
 // Source: xkeyboard-config symbols ch, fr, be, gb, it, es, pt, se, no, dk, br, ru, jp. Base and Shift
-// levels as XKB has them; AltGr levels only where Windows layouts agree (see KEEP and DEAD_AT in layoutgen.py).
+// levels as XKB has them; AltGr levels only where Windows layouts agree (see KEEP, ISO_ALTGR and DEAD_AT in layoutgen.py).
+// isoKey is the ISO key left of Z.
 // Regenerate: python3 internal/typing/gen/layoutgen.py emit > internal/typing/layout_tables.go (see gen/layoutgen.py).
 
 package typing
@@ -54,6 +55,7 @@ var rawLayouts = map[Layout][]keyDef{
 		{',', lv(','), lv(';'), none, none},
 		{'.', lv('.'), lv(':'), none, none},
 		{'/', lv('-'), lv('_'), none, none},
+		{isoKey, lv('<'), lv('>'), lv('\\'), none},
 	},
 	LayoutCHFR: {
 		{'`', lv('§'), lv('°'), none, none},
@@ -103,6 +105,7 @@ var rawLayouts = map[Layout][]keyDef{
 		{',', lv(','), lv(';'), none, none},
 		{'.', lv('.'), lv(':'), none, none},
 		{'/', lv('-'), lv('_'), none, none},
+		{isoKey, lv('<'), lv('>'), lv('\\'), none},
 	},
 	LayoutFR: {
 		{'`', lv('²'), none, none, none},
@@ -152,6 +155,7 @@ var rawLayouts = map[Layout][]keyDef{
 		{',', lv(';'), lv('.'), none, none},
 		{'.', lv(':'), lv('/'), none, none},
 		{'/', lv('!'), lv('§'), none, none},
+		{isoKey, lv('<'), lv('>'), none, none},
 	},
 	LayoutBE: {
 		{'`', lv('²'), lv('³'), none, none},
@@ -201,6 +205,7 @@ var rawLayouts = map[Layout][]keyDef{
 		{',', lv(';'), lv('.'), none, none},
 		{'.', lv(':'), lv('/'), none, none},
 		{'/', lv('='), lv('+'), d('~'), none},
+		{isoKey, lv('<'), lv('>'), lv('\\'), none},
 	},
 	LayoutUK: {
 		{'`', lv('`'), lv('¬'), none, none},
@@ -250,6 +255,7 @@ var rawLayouts = map[Layout][]keyDef{
 		{',', lv(','), lv('<'), none, none},
 		{'.', lv('.'), lv('>'), none, none},
 		{'/', lv('/'), lv('?'), none, none},
+		{isoKey, lv('\\'), lv('|'), none, none},
 	},
 	LayoutIT: {
 		{'`', lv('\\'), lv('|'), none, none},
@@ -299,6 +305,7 @@ var rawLayouts = map[Layout][]keyDef{
 		{',', lv(','), lv(';'), none, none},
 		{'.', lv('.'), lv(':'), none, none},
 		{'/', lv('-'), lv('_'), none, none},
+		{isoKey, lv('<'), lv('>'), none, none},
 	},
 	LayoutES: {
 		{'`', lv('º'), lv('ª'), lv('\\'), none},
@@ -348,6 +355,7 @@ var rawLayouts = map[Layout][]keyDef{
 		{',', lv(','), lv(';'), none, none},
 		{'.', lv('.'), lv(':'), none, none},
 		{'/', lv('-'), lv('_'), none, none},
+		{isoKey, lv('<'), lv('>'), none, none},
 	},
 	LayoutPT: {
 		{'`', lv('\\'), lv('|'), none, none},
@@ -397,6 +405,7 @@ var rawLayouts = map[Layout][]keyDef{
 		{',', lv(','), lv(';'), none, none},
 		{'.', lv('.'), lv(':'), none, none},
 		{'/', lv('-'), lv('_'), none, none},
+		{isoKey, lv('<'), lv('>'), none, none},
 	},
 	LayoutSEFI: {
 		{'`', lv('§'), lv('½'), none, none},
@@ -446,6 +455,7 @@ var rawLayouts = map[Layout][]keyDef{
 		{',', lv(','), lv(';'), none, none},
 		{'.', lv('.'), lv(':'), none, none},
 		{'/', lv('-'), lv('_'), none, none},
+		{isoKey, lv('<'), lv('>'), lv('|'), none},
 	},
 	LayoutNO: {
 		{'`', lv('|'), lv('§'), none, none},
@@ -495,6 +505,7 @@ var rawLayouts = map[Layout][]keyDef{
 		{',', lv(','), lv(';'), none, none},
 		{'.', lv('.'), lv(':'), none, none},
 		{'/', lv('-'), lv('_'), none, none},
+		{isoKey, lv('<'), lv('>'), none, none},
 	},
 	LayoutDK: {
 		{'`', lv('½'), lv('§'), none, none},
@@ -544,6 +555,7 @@ var rawLayouts = map[Layout][]keyDef{
 		{',', lv(','), lv(';'), none, none},
 		{'.', lv('.'), lv(':'), none, none},
 		{'/', lv('-'), lv('_'), none, none},
+		{isoKey, lv('<'), lv('>'), lv('\\'), none},
 	},
 	LayoutBR: {
 		{'`', lv('\''), lv('"'), none, none},
@@ -593,6 +605,7 @@ var rawLayouts = map[Layout][]keyDef{
 		{',', lv(','), lv('<'), none, none},
 		{'.', lv('.'), lv('>'), none, none},
 		{'/', lv(';'), lv(':'), none, none},
+		{isoKey, lv('\\'), lv('|'), none, none},
 	},
 	LayoutRU: {
 		{'`', lv('ё'), lv('Ё'), none, none},

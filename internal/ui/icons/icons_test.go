@@ -23,8 +23,8 @@ func TestAllSymbolsEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 53 || len(All) != 51 || len(Filled) != 2 {
-		t.Fatalf("%d files, %d stroked, %d filled; want 53, 51, 2", len(entries), len(All), len(Filled))
+	if len(entries) != 55 || len(All) != 53 || len(Filled) != 2 {
+		t.Fatalf("%d files, %d stroked, %d filled; want 55, 53, 2", len(entries), len(All), len(Filled))
 	}
 	for _, n := range Filled {
 		b, err := files.ReadFile("svg/" + string(n) + ".svg")

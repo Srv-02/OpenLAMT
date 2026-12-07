@@ -84,12 +84,25 @@ func TestDeadKeysUS(t *testing.T) {
 	}
 }
 
-func TestUnmappableISOKeyDE(t *testing.T) {
+// The ISO key left of Y has no X11 keysym: '<', '>' and '|' go out as Intel's code (KeyISO),
+// with Shift and AltGr as on a German keyboard (measured on AMT 16.1).
+func TestISOKeyDE(t *testing.T) {
 	p := mustPrepare(t, "a<\nb>|", LayoutDE)
+	if len(p.Unmappable) != 0 {
+		t.Fatalf("unmappable %v", p.Unmappable)
+	}
+	want := []Stroke{st('a'), {Keysym: KeyISO}, st(KeyReturn), st('b'), {Keysym: KeyISO, Shift: true}, {Keysym: KeyISO, AltGr: true}}
+	if !reflect.DeepEqual(p.Strokes, want) {
+		t.Fatalf("strokes %v", p.Strokes)
+	}
+}
+
+func TestUnmappableDE(t *testing.T) {
+	p := mustPrepare(t, "aø\nbñæ", LayoutDE)
 	want := []Unmappable{
-		{Char: '<', Index: 1, Line: 1, Column: 2},
-		{Char: '>', Index: 4, Line: 2, Column: 2},
-		{Char: '|', Index: 5, Line: 2, Column: 3},
+		{Char: 'ø', Index: 1, Line: 1, Column: 2},
+		{Char: 'ñ', Index: 4, Line: 2, Column: 2},
+		{Char: 'æ', Index: 5, Line: 2, Column: 3},
 	}
 	if !reflect.DeepEqual(p.Unmappable, want) {
 		t.Fatalf("got %v want %v", p.Unmappable, want)
@@ -106,7 +119,7 @@ func TestUnmappableISOKeyDE(t *testing.T) {
 // A line break that only ends the text after the untypeable characters are skipped must not
 // be typed: the command would run on the target.
 func TestSkippedCharactersDoNotLeaveATrailingEnter(t *testing.T) {
-	for _, in := range []string{"cmd\n<", "cmd\n<\n<", "cmd\n<\n", "cmd\r\n|\r\n>", "cmd\n<\n<\n\n"} {
+	for _, in := range []string{"cmd\nø", "cmd\nø\nø", "cmd\nø\n", "cmd\r\næ\r\nñ", "cmd\nø\nø\n\n"} {
 		p := mustPrepare(t, in, LayoutDE)
 		want := []Stroke{st('c'), st('m'), st('d')}
 		if !p.Sendable() || !reflect.DeepEqual(p.Strokes, want) || p.Typeable() != 3 {
@@ -114,18 +127,18 @@ func TestSkippedCharactersDoNotLeaveATrailingEnter(t *testing.T) {
 		}
 	}
 	// a line break between typeable characters stays
-	p := mustPrepare(t, "a\n<b", LayoutDE)
+	p := mustPrepare(t, "a\nøb", LayoutDE)
 	if want := []Stroke{st('a'), st(KeyReturn), st('b')}; !reflect.DeepEqual(p.Strokes, want) {
 		t.Errorf("strokes %v", p.Strokes)
 	}
 	// only line breaks and untypeable characters: nothing at all, not even Enter
-	if p := mustPrepare(t, "\n<", LayoutDE); len(p.Strokes) != 0 || p.Typeable() != 0 {
+	if p := mustPrepare(t, "\nø", LayoutDE); len(p.Strokes) != 0 || p.Typeable() != 0 {
 		t.Errorf("strokes %v", p.Strokes)
 	}
 }
 
 func TestOnlyUnmappableCharactersTypeNothing(t *testing.T) {
-	p := mustPrepare(t, "<|>", LayoutDE)
+	p := mustPrepare(t, "øæñ", LayoutDE)
 	if !p.Sendable() || len(p.Strokes) != 0 || p.Typeable() != 0 {
 		t.Fatalf("%+v", p)
 	}

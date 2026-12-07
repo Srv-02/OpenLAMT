@@ -51,6 +51,9 @@ type Settings struct {
 	Appearance          *string `json:"appearance,omitempty"`
 	UpdateCheck         *bool   `json:"update_check,omitempty"`
 	ColorBlind          *bool   `json:"color_blind,omitempty"`
+	// KVMShortcuts are the combinations of the shortcut bar by physical key, written with W3C
+	// key names ("ControlLeft+AltLeft+F2").
+	KVMShortcuts *[]string `json:"kvm_shortcuts,omitempty"`
 }
 
 // File is the content of a configuration file.

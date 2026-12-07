@@ -9,6 +9,7 @@ import (
 
 	"github.com/Srv-02/openlamt/internal/configfile"
 	"github.com/Srv-02/openlamt/internal/favorites"
+	"github.com/Srv-02/openlamt/internal/kvm"
 	"github.com/Srv-02/openlamt/internal/typing"
 	"github.com/Srv-02/openlamt/internal/ui/i18n"
 )
@@ -23,9 +24,13 @@ func (s Settings) Snapshot() configfile.Settings {
 	auto, quality := s.KVMAutoConnect(), favoriteQuality(s.KVMQuality())
 	language, look := s.Language(), s.Appearance()
 	updates, blind := s.UpdateCheck(), s.ColorBlind()
+	shortcuts := []string{}
+	for _, c := range s.Shortcuts() {
+		shortcuts = append(shortcuts, kvm.ComboString(c))
+	}
 	return configfile.Settings{PollIntervalSeconds: &poll, TypeLayout: &layout, KVMIdleMinutes: &idle,
 		KVMAutoConnect: &auto, KVMQuality: &quality, Language: &language, Appearance: &look,
-		UpdateCheck: &updates, ColorBlind: &blind}
+		UpdateCheck: &updates, ColorBlind: &blind, KVMShortcuts: &shortcuts}
 }
 
 // validateSettings checks every value of c that the file holds; a value out of range makes the
@@ -55,6 +60,13 @@ func validateSettings(c configfile.Settings) error {
 	}
 	if v := c.Appearance; v != nil && *v != AppearanceSystem && *v != AppearanceLight && *v != AppearanceDark {
 		return bad("appearance")
+	}
+	if v := c.KVMShortcuts; v != nil {
+		for _, combo := range *v {
+			if _, err := kvm.ParseCombo(combo); err != nil {
+				return bad("kvm_shortcuts")
+			}
+		}
 	}
 	return nil
 }
@@ -88,6 +100,15 @@ func (s Settings) ApplySnapshot(c configfile.Settings) {
 	}
 	if v := c.ColorBlind; v != nil {
 		s.SetColorBlind(*v)
+	}
+	if v := c.KVMShortcuts; v != nil {
+		var combos [][]kvm.Key
+		for _, combo := range *v {
+			if keys, err := kvm.ParseCombo(combo); err == nil {
+				combos = append(combos, keys)
+			}
+		}
+		s.SetShortcuts(combos)
 	}
 }
 

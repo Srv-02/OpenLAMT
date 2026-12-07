@@ -407,12 +407,12 @@ func TestKVMTypeTextUsesLayout(t *testing.T) {
 	srv := addKVM(t, f, kvmtest.Options{})
 	h.start()
 	h.mustOK("kvm_connect", dev("NUC"))
-	out := h.mustOK("kvm_type_text", dev("NUC", "text", "zy<"))
+	out := h.mustOK("kvm_type_text", dev("NUC", "text", "zyø"))
 	if out["layout"] != "de" || out["typed"] != float64(2) {
 		t.Fatalf("%v", out)
 	}
 	sk, _ := out["skipped"].([]any)
-	if len(sk) != 1 || sk[0].(map[string]any)["char"] != "<" || sk[0].(map[string]any)["column"] != float64(3) {
+	if len(sk) != 1 || sk[0].(map[string]any)["char"] != "ø" || sk[0].(map[string]any)["column"] != float64(3) {
 		t.Fatalf("skipped %v", out["skipped"])
 	}
 	want := []string{"down:79", "up:79", "down:7a", "up:7a"} // German QWERTZ: z on the US y key
@@ -428,10 +428,10 @@ func TestKVMTypeTextUsesLayout(t *testing.T) {
 	eventually(t, "key events", func() bool { return len(keyEvents(srv)) >= len(want) })
 	h.mustFail("kvm_type_text", dev("NUC", "text", "x", "layout", "klingon"), "layout")
 	h.mustFail("kvm_type_text", dev("NUC", "text", strings.Repeat("a", 2001)), "2000")
-	h.mustFail("kvm_type_text", dev("NUC", "text", "<<"), "no character")
+	h.mustFail("kvm_type_text", dev("NUC", "text", "øø"), "no character")
 	for _, e := range h.logEntries() {
 		b, _ := json.Marshal(e)
-		if strings.Contains(string(b), "zy<") {
+		if strings.Contains(string(b), "zyø") {
 			t.Fatalf("action log holds the typed text: %s", b)
 		}
 	}

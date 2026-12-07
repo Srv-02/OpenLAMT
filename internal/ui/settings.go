@@ -29,6 +29,12 @@ const (
 	prefColorBlind      = "color_blind"
 	prefCaptureFolder   = "capture_folder"
 	prefLocalCheck      = "local_check" // JSON of the last localme.Result; not part of the config export
+	prefShortcuts       = "kvm_shortcuts"
+	// Where the on-screen keyboard and the shortcut bar are shown (issue #245); they belong to the
+	// person at this computer and are not part of the config export.
+	prefOSK         = "kvm_osk"
+	prefOSKFloating = "kvm_osk_floating"
+	prefShortcutBar = "kvm_shortcut_bar"
 
 	// "Don’t show again" of the hints; every one belongs in hiddenMessagePrefs.
 	prefHideFolderMountHint = "hide_folder_mount_hint"
@@ -191,6 +197,46 @@ func (s Settings) CaptureFolder() string { return s.prefs.String(prefCaptureFold
 
 // SetCaptureFolder stores the folder; empty asks for a file name each time again.
 func (s Settings) SetCaptureFolder(dir string) { s.prefs.SetString(prefCaptureFolder, dir) }
+
+// Shortcuts are the favorite key combinations of the shortcut bar (issue #245), in the order of
+// the bar; entries that do not parse are skipped.
+func (s Settings) Shortcuts() [][]kvm.Key {
+	var out [][]kvm.Key
+	for _, c := range s.prefs.StringList(prefShortcuts) {
+		if keys, err := kvm.ParseCombo(c); err == nil {
+			out = append(out, keys)
+		}
+	}
+	return out
+}
+
+// SetShortcuts stores the shortcut bar's combinations by physical key (kvm.ComboString).
+func (s Settings) SetShortcuts(combos [][]kvm.Key) {
+	list := make([]string, len(combos))
+	for i, c := range combos {
+		list[i] = kvm.ComboString(c)
+	}
+	s.prefs.SetStringList(prefShortcuts, list)
+}
+
+// OSKShown is whether the on-screen keyboard is shown in the KVM view; off by default.
+func (s Settings) OSKShown() bool { return s.prefs.BoolWithFallback(prefOSK, false) }
+
+// SetOSKShown stores the check item "On-Screen Keyboard".
+func (s Settings) SetOSKShown(on bool) { s.prefs.SetBool(prefOSK, on) }
+
+// OSKFloating is whether the on-screen keyboard has its own window; docked below the picture by
+// default.
+func (s Settings) OSKFloating() bool { return s.prefs.BoolWithFallback(prefOSKFloating, false) }
+
+// SetOSKFloating stores the choice of the Undock and Dock symbols.
+func (s Settings) SetOSKFloating(on bool) { s.prefs.SetBool(prefOSKFloating, on) }
+
+// ShortcutBarShown is whether the shortcut bar is shown over the picture; off by default.
+func (s Settings) ShortcutBarShown() bool { return s.prefs.BoolWithFallback(prefShortcutBar, false) }
+
+// SetShortcutBarShown stores the check item "Shortcut Bar".
+func (s Settings) SetShortcutBarShown(on bool) { s.prefs.SetBool(prefShortcutBar, on) }
 
 // hiddenMessagePrefs are the preferences of every message that "Don’t show again" hides;
 // ResetHiddenMessages shows them all again.

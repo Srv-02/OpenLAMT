@@ -59,37 +59,52 @@ func layoutChoiceOf(stored string) string {
 	return ""
 }
 
-// buildKeyboardMenu creates the Keyboard menu button: the layout of "Type clipboard" (Default,
-// then every layout by name).
+// buildKeyboardMenu creates the Keyboard menu button: the check items "On-Screen Keyboard" and
+// "Shortcut Bar" (issue #245), then the layout of the remote computer, which "Type clipboard"
+// and the on-screen keyboard use (Default, then every layout by name).
 func (d *DeviceWindow) buildKeyboardMenu() {
 	d.keyboard = widgets.NewToolbarMenuButton(icons.Keyboard, lang.L("Keyboard"), d.showKeyboardMenu)
+	d.oskItem = fyne.NewMenuItem(lang.L("On-Screen Keyboard"), d.toggleOSK)
+	d.barItem = fyne.NewMenuItem(lang.L("Shortcut Bar"), d.toggleShortcutBar)
+	d.oskItem.Checked, d.barItem.Checked = d.settings.OSKShown(), d.settings.ShortcutBarShown()
+	items := []*fyne.MenuItem{d.oskItem, d.barItem, fyne.NewMenuItemSeparator(),
+		widgets.NewMenuHeading(lang.L("Layout of the remote computer"))}
 	d.layoutItems = map[string]*fyne.MenuItem{}
-	var items []*fyne.MenuItem
 	for _, c := range layoutChoices() {
 		it := fyne.NewMenuItem(layoutChoiceLabel(c), func() { d.setLayout(c) })
 		d.layoutItems[c] = it
 		items = append(items, it)
 	}
+	d.defaultItem = d.layoutItems[""]
 	d.keyboardMenu = fyne.NewMenu("", items...)
 	d.refreshKeyboardItems()
 }
 
-// refreshKeyboardItems sets the check mark of the chosen layout.
+// refreshKeyboardItems sets the check mark of the chosen layout, names the layout Default
+// stands for ("Default (German)") and shows that layout on the on-screen keyboard.
 func (d *DeviceWindow) refreshKeyboardItems() {
 	for c, it := range d.layoutItems {
 		it.Checked = c == d.layoutChoice
+	}
+	def := d.resolveLayout("", d.settings.TypeLayout())
+	d.defaultItem.Label = lang.L("Default") + " (" + layoutLabel(def) + ")"
+	if d.osk != nil {
+		d.osk.setLayout(d.oskLayout())
 	}
 	if d.keyboardPopup != nil {
 		d.keyboardPopup.Refresh()
 	}
 }
 
-func (d *DeviceWindow) showKeyboardMenu() {
+func (d *DeviceWindow) showKeyboardMenu() { d.showKeyboardMenuAt(d.keyboard) }
+
+// showKeyboardMenuAt opens the Keyboard menu below btn: the toolbar's or the full screen bar's.
+func (d *DeviceWindow) showKeyboardMenuAt(btn *widgets.ToolbarButton) {
 	if d.keyboardPopup != nil || d.aborted {
 		return
 	}
 	d.refreshKeyboardItems()
-	d.keyboardPopup = d.showMenu(d.keyboard, d.keyboardMenu, func() { d.keyboardPopup = nil })
+	d.keyboardPopup = d.showMenu(btn, d.keyboardMenu, func() { d.keyboardPopup = nil })
 }
 
 // setLayout is the user's choice of the layout for "Type clipboard": it applies at once (every

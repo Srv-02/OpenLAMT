@@ -35,8 +35,7 @@ func dead(s Stroke) Stroke {
 }
 
 // tableDE maps characters of the German/Austrian layout to the US position that
-// produces them. Dead keys are in deadDE. The ISO key "< > |" has no US keysym, so
-// '<', '>' and '|' are deliberately missing (unmappable until the device test).
+// produces them. Dead keys are in deadDE. The ISO key "< > |" has no US keysym: it is isoKey.
 var tableDE = buildDE()
 
 func buildDE() map[rune]Stroke {
@@ -69,6 +68,7 @@ func buildDE() map[rune]Stroke {
 		',': k(','), ';': sh(','),
 		'.': k('.'), ':': sh('.'),
 		'-': k('/'), '_': sh('/'),
+		'<': k(isoKey), '>': sh(isoKey), '|': ag(isoKey), // ISO key left of Y
 	}
 	for c := 'a'; c <= 'x'; c++ {
 		if _, ok := m[c]; !ok {
@@ -123,4 +123,51 @@ func buildTables() {
 	for l, defs := range rawLayouts {
 		tables[l], composed[l] = buildTable(defs)
 	}
+}
+
+// Legend is what a key prints at one level: Char, or with Dead a dead key that waits for the
+// next letter (Char is its spacing form, e.g. '^'). A zero Char means the level prints nothing.
+type Legend struct {
+	Char rune
+	Dead bool
+}
+
+// Legends returns the four levels (base, Shift, AltGr, Shift+AltGr) of every key of layout l
+// that prints something, keyed by the key's position: its unshifted US keysym, KeyISO for the
+// ISO key. These are the legends of the on-screen keyboard. Nil for an unknown layout.
+func Legends(l Layout) map[uint32][4]Legend {
+	tablesOnce.Do(buildTables)
+	m := map[uint32][4]Legend{}
+	if defs, ok := rawLayouts[l]; ok {
+		for _, def := range defs {
+			var lv [4]Legend
+			for i, x := range []level{def.base, def.shift, def.altgr, def.shiftAltgr} {
+				lv[i] = Legend{Char: x.r, Dead: x.dead}
+			}
+			m[uint32(def.pos)] = lv
+		}
+		return m
+	}
+	t, ok := tables[l]
+	if !ok {
+		return nil
+	}
+	// German and US are character tables: each character has one stroke, so turning them
+	// around gives every level of every key.
+	for r, st := range t {
+		if r == ' ' {
+			continue
+		}
+		i := 0
+		if st.Shift {
+			i++
+		}
+		if st.AltGr {
+			i += 2
+		}
+		lv := m[st.Keysym]
+		lv[i] = Legend{Char: r, Dead: st.Dead}
+		m[st.Keysym] = lv
+	}
+	return m
 }

@@ -11,12 +11,12 @@ func shag(c rune) Stroke { return Stroke{Keysym: uint32(c), Shift: true, AltGr: 
 func dk(s Stroke) Stroke { s.Dead = true; return s }
 func cp(s Stroke) Stroke { s.Compose = true; return s }
 
-// gaps lists the printable ASCII characters each new layout cannot type: the ISO key left of Z
-// (no keysym, no kvm.Key) or the JIS keys without a US position, or characters the layout lacks.
+// gaps lists the printable ASCII characters each layout cannot type: the JIS keys without a US
+// position, or characters the layout lacks. The ISO key left of Z goes out as Intel's code.
 var gaps = map[Layout]string{
-	LayoutDE: "<>|", LayoutUS: "",
-	LayoutUK: `\|`, LayoutCHDE: `<>\`, LayoutCHFR: `<>\`, LayoutFR: "<>", LayoutBE: `<>\`, LayoutIT: "<>",
-	LayoutES: "<>", LayoutPT: "<>", LayoutBR: `\|`, LayoutSEFI: "<>|", LayoutNO: "<>", LayoutDK: `<>\`,
+	LayoutDE: "", LayoutUS: "",
+	LayoutUK: "", LayoutCHDE: "", LayoutCHFR: "", LayoutFR: "", LayoutBE: "", LayoutIT: "",
+	LayoutES: "", LayoutPT: "", LayoutBR: "", LayoutSEFI: "", LayoutNO: "", LayoutDK: "",
 	LayoutRU: "#$&'<>@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^`abcdefghijklmnopqrstuvwxyz{|}~",
 	LayoutJP: `\_|`,
 }
@@ -379,5 +379,54 @@ func TestWindowsDeadTildeAndGraveOnFRAndES(t *testing.T) {
 	}
 	if got, ok := strokesFor(LayoutFR, 'ã'); !ok || len(got) != 2 || !got[0].Compose {
 		t.Errorf("ã on FR: %v %v", got, ok)
+	}
+}
+
+// TestLegends: the on-screen keyboard reads every level of every key, by US position.
+func TestLegends(t *testing.T) {
+	de := Legends(LayoutDE)
+	if got := de['`']; got != [4]Legend{{'^', true}, {'°', false}, {}, {}} {
+		t.Errorf("DE ^ key: %v", got)
+	}
+	if got := de['q']; got != [4]Legend{{'q', false}, {'Q', false}, {'@', false}, {}} {
+		t.Errorf("DE q key: %v", got)
+	}
+	if got := de['=']; got != [4]Legend{{'´', true}, {'`', true}, {}, {}} {
+		t.Errorf("DE ´ key: %v", got)
+	}
+	if got := de[KeyISO]; got != [4]Legend{{'<', false}, {'>', false}, {'|', false}, {}} {
+		t.Errorf("DE ISO key: %v", got)
+	}
+	if got := Legends(LayoutIT)['[']; got[3] != (Legend{'{', false}) {
+		t.Errorf("IT Shift+AltGr: %v", got)
+	}
+	if got := Legends(LayoutFR)['q']; got[0].Char != 'a' {
+		t.Errorf("FR q position: %v", got)
+	}
+	for _, l := range []Layout{LayoutUS, LayoutJP, LayoutRU} {
+		if _, ok := Legends(l)[KeyISO]; ok {
+			t.Errorf("%s has no ISO legends", l)
+		}
+	}
+	if Legends("xx") != nil {
+		t.Error("unknown layout")
+	}
+	// Every legend of a layout that is no dead key types with its own key and level.
+	for _, l := range Layouts() {
+		for pos, lv := range Legends(l) {
+			for i, x := range lv {
+				if x.Char == 0 || x.Dead {
+					continue
+				}
+				s, ok := strokesFor(l, x.Char)
+				if !ok || len(s) != 1 {
+					t.Errorf("%s %q: not typable", l, x.Char)
+					continue
+				}
+				if s[0].Keysym == pos && s[0].Shift != (i%2 == 1) {
+					t.Errorf("%s %q: level %d, stroke %v", l, x.Char, i, s[0])
+				}
+			}
+		}
 	}
 }

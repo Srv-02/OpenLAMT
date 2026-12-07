@@ -1,5 +1,5 @@
 // Package icons holds OpenLAMT's UI symbols (24 px grid, 1.7 stroke, issue #44) as Fyne
-// resources: 51 stroked ones and the two filled ones (heart, star) of the About dialog.
+// resources: 53 stroked ones and the two filled ones (heart, star) of the About dialog.
 //
 // Fyne recolors only the fill of themed SVGs, not the stroke these symbols are drawn with, so
 // each symbol is served as a static resource with the stroke color already set: one per
@@ -108,6 +108,12 @@ const Code Name = "code" // navigation WSMAN Browser
 // Stroked symbol of the sidebar footer: a question mark in a circle opens the user guide.
 const Help Name = "help"
 
+// Stroked symbols of the on-screen keyboard (#245).
+const (
+	Undock Name = "undock" // window with an arrow out: open the keyboard in its own window
+	Dock   Name = "dock"   // window with a bottom strip: show the keyboard below the picture
+)
+
 // Stroked symbols of the device management pages of the overall design.
 const (
 	WiFi     Name = "wifi"      // navigation Wi-Fi (#22)
@@ -131,7 +137,8 @@ var All = []Name{Power, Reset, PowerCycle, BIOS, KVM, Keyboard, ClipboardType, F
 	Radar, Upload, Download, Check, Code,
 	WiFi, ShieldOK, Boot,
 	Certificate, ChevronRight,
-	Help}
+	Help,
+	Undock, Dock}
 
 // Filled lists the filled symbols.
 var Filled = []Name{Heart, Star}

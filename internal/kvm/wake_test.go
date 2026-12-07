@@ -119,14 +119,15 @@ func TestWakeSequenceOnBlackScreen(t *testing.T) {
 	}
 }
 
-// The first F15 goes out whatever the screen shows; a picture stops the rest.
+// The first two F15 go out whatever the screen shows (the first one may be lost, a screen saver
+// is not black); from then on a picture stops the rest.
 func TestWakeStopsWhenScreenShowsPicture(t *testing.T) {
 	for _, tc := range []struct {
 		awakeAt time.Duration
 		want    []sentKey
 	}{
-		{1 * ms, []sentKey{f15(0)}},                                                         // awake before the second F15
-		{1 * time.Second, []sentKey{f15(0), f15(500 * ms)}},                                 // the second F15 woke it
+		{1 * ms, []sentKey{f15(0), f15(500 * ms)}},
+		{2 * time.Second, []sentKey{f15(0), f15(500 * ms), f15(1500 * ms)}},                 // the third F15 woke it
 		{4 * time.Second, []sentKey{f15(0), f15(500 * ms), f15(1500 * ms), f15(3000 * ms)}}, // no Control
 	} {
 		w := newFakeWaker()
@@ -134,6 +135,14 @@ func TestWakeStopsWhenScreenShowsPicture(t *testing.T) {
 		w.run(context.Background())
 		checkSent(t, w, tc.want...)
 	}
+}
+
+// Control alone, right after the first frame, still needs a black screen.
+func TestWakeCtrlNeedsBlackScreen(t *testing.T) {
+	w := newFakeWaker()
+	w.awakeAt = 1 * ms
+	wake(context.Background(), w, WakePlan{Keys: []time.Duration{0}, Ctrl: 100 * ms, Timeout: time.Second}, w.clk)
+	checkSent(t, w, f15(0))
 }
 
 func TestWakeStopsWhenScreenSizeChanges(t *testing.T) {
@@ -262,7 +271,7 @@ func wakePairs(syms ...uint32) [][]byte {
 }
 
 func shortPlan() WakePlan {
-	return WakePlan{Keys: []time.Duration{0, 20 * ms, 40 * ms, 60 * ms}, Ctrl: 80 * ms, Timeout: 500 * ms}
+	return WakePlan{Keys: []time.Duration{0, 20 * ms, 40 * ms, 60 * ms}, Ctrl: 80 * ms, Timeout: 2 * time.Second}
 }
 
 // The real client: a black screen gets every key of the plan, each pressed and released.
@@ -281,14 +290,14 @@ func TestWakeClientBlackScreen(t *testing.T) {
 	}
 }
 
-// A picture after the first F15 stops the rest.
+// A picture stops the rest after the first two F15.
 func TestWakeClientPicture(t *testing.T) {
 	c, srv := dialUpdates(t, redUpdate())
 	Wake(context.Background(), c, shortPlan())
 	if c.ScreenBlack() {
 		t.Fatal("the red frame counts as black")
 	}
-	if got, want := keysUpToMarker(t, c, srv), wakePairs(wakeKeysym); !slices.EqualFunc(got, want, bytes.Equal) {
+	if got, want := keysUpToMarker(t, c, srv), wakePairs(wakeKeysym, wakeKeysym); !slices.EqualFunc(got, want, bytes.Equal) {
 		t.Fatalf("keys %x, want %x", got, want)
 	}
 }
@@ -318,12 +327,12 @@ func TestWakeClientClose(t *testing.T) {
 	}
 }
 
-// Keys and clicks are user input, pointer moves, ReleaseAll and the wake keys are not; after
-// user input the wake keys send nothing.
+// Key presses and clicks are user input; pointer moves, key releases alone, ReleaseAll and the
+// wake keys are not. After user input the wake keys send nothing.
 func TestUserInputAndWakeKeys(t *testing.T) {
 	for name, act := range map[string]func(c *Client) error{
-		"key":          func(c *Client) error { return c.KeyEvent(KeyA, false) },
-		"typed key":    func(c *Client) error { return c.SendKey('a', false) },
+		"key":          func(c *Client) error { return errors.Join(c.KeyEvent(KeyA, true), c.KeyEvent(KeyA, false)) },
+		"typed key":    func(c *Client) error { return errors.Join(c.SendKey('a', true), c.SendKey('a', false)) },
 		"click":        func(c *Client) error { return c.PointerEvent(1, 1, ButtonLeft) },
 		"Ctrl+Alt+Del": func(c *Client) error { return c.CtrlAltDel() },
 	} {
@@ -335,11 +344,14 @@ func TestUserInputAndWakeKeys(t *testing.T) {
 			if err := c.ReleaseAll(); err != nil {
 				t.Fatal(err)
 			}
+			if err := c.KeyEvent(KeyB, false); err != nil { // the release of a key pressed before
+				t.Fatal(err)
+			}
 			if err := c.WakeCtrl(); err != nil {
 				t.Fatal(err)
 			}
 			if c.UserInput() {
-				t.Fatal("move, ReleaseAll or the wake key counted as user input")
+				t.Fatal("move, release, ReleaseAll or the wake key counted as user input")
 			}
 			if err := act(c); err != nil {
 				t.Fatal(err)

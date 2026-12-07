@@ -28,11 +28,11 @@ func keysPerConnection(srv *kvmtest.Server) [][][]byte {
 }
 
 // setWakePlan shortens the wake plan for one test: F15 at 0, 1, 2 and 3 times step, Control
-// at 4 steps.
+// at 4 steps; the timeout leaves a slow runner a second.
 func setWakePlan(t *testing.T, step time.Duration) {
 	t.Helper()
 	old := wakePlan
-	wakePlan = kvm.WakePlan{Keys: []time.Duration{0, step, 2 * step, 3 * step}, Ctrl: 4 * step, Timeout: 6 * step}
+	wakePlan = kvm.WakePlan{Keys: []time.Duration{0, step, 2 * step, 3 * step}, Ctrl: 4 * step, Timeout: 4*step + time.Second}
 	t.Cleanup(func() { wakePlan = old })
 }
 
@@ -42,6 +42,11 @@ func isKeyPair(keys [][]byte, sym uint32) bool {
 
 // isWakePair reports one wake key F15, pressed and released.
 func isWakePair(keys [][]byte) bool { return isKeyPair(keys, 0xffcc) }
+
+// isWakeTwice reports two wake keys, each pressed and released: a screen with a picture.
+func isWakeTwice(keys [][]byte) bool {
+	return len(keys) == 4 && isWakePair(keys[:2]) && isWakePair(keys[2:])
+}
 
 // isWakeSequence reports the whole wake sequence of a black screen: F15 four times, then
 // Control once, each pressed and released.
@@ -81,15 +86,15 @@ func TestKVMConnectWakesBlackScreen(t *testing.T) {
 	h.disconnect(t)
 }
 
-// A screen that shows a picture gets the first wake key only.
+// A screen that shows a picture gets the first two wake keys only.
 func TestKVMConnectWakeStopsAtPicture(t *testing.T) {
 	setWakePlan(t, 20*time.Millisecond)
 	h := newKVMDevice(t, &sessionFake{}, kvmtest.Options{})
 	h.d.wake = wakeScreen
 	h.connect(t, true)
-	waitInput(t, h.srv, 2)
+	waitInput(t, h.srv, 4)
 	uiSleep(150 * time.Millisecond)
-	if keys := keysPerConnection(h.srv); len(keys) != 1 || !isWakePair(keys[0]) {
+	if keys := keysPerConnection(h.srv); len(keys) != 1 || !isWakeTwice(keys[0]) {
 		t.Fatalf("keys %x", keys)
 	}
 	h.disconnect(t)

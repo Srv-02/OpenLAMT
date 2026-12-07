@@ -26,7 +26,7 @@ type Waker interface {
 
 // WakePlan is when Wake sends its keys, counted from the first frame.
 type WakePlan struct {
-	Keys    []time.Duration // the F15 presses, ascending; the first one is sent whatever the screen shows
+	Keys    []time.Duration // the F15 presses, ascending; the first two go out whatever the screen shows
 	Ctrl    time.Duration   // the one Control press, after the last F15; 0 = none
 	Timeout time.Duration   // from then on nothing is sent any more
 }
@@ -59,9 +59,10 @@ func (realClock) Timer(d time.Duration) (<-chan time.Time, func() bool) {
 }
 
 // Wake wakes a sleeping host screen after a connect the user asked for. It waits for the first
-// frame and presses F15 (WakeScreen), then presses it again at the times of p until the picture
-// shows the host is awake: the screen size changed since the first frame, or it is no longer
-// all black. If the screen is still black after the last F15, it presses Control once
+// frame and presses F15 (WakeScreen) at the first two times of p whatever the screen shows (the
+// first one may be lost, and a screen saver is not black), then at the other times until the
+// picture shows the host is awake: the screen size changed since the first frame, or it is no
+// longer all black. If the screen is still black after the last F15, it presses Control once
 // (WakeCtrl). It stops for good as soon as the user typed or clicked (UserInput), after
 // p.Timeout, when ctx ends or the session ends (Done), and when a key cannot be sent. Keys are
 // never sent while the user holds a key (WakeScreen, WakeCtrl). It returns when it is done;
@@ -108,7 +109,7 @@ func wake(ctx context.Context, w Waker, p WakePlan, clk wakeClock) {
 		if clk.Now().Sub(start) >= p.Timeout || w.UserInput() {
 			return
 		}
-		if i > 0 {
+		if i > 1 || s.ctrl {
 			if w1, h1 := w.Size(); w1 != w0 || h1 != h0 || !w.ScreenBlack() {
 				return // awake
 			}

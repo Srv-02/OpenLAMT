@@ -70,7 +70,9 @@ func (c *Client) KeyEvent(k Key, down bool) error {
 	} else {
 		delete(c.pressed, k)
 	}
-	c.userInput.Store(true)
+	if down {
+		c.userInput.Store(true) // a release alone (of a key pressed before the session) is none
+	}
 	return c.send(keyEvent(sym, down))
 }
 
@@ -106,6 +108,10 @@ func (c *Client) PointerEvent(x, y int, buttons Button) error {
 	x = max(0, min(x, w-1))
 	y = max(0, min(y, h-1))
 	if buttons != 0 {
+		// Under inMu like keys: a click never falls between press and release of a wake key
+		// (Control held would turn it into Ctrl+click).
+		c.inMu.Lock()
+		defer c.inMu.Unlock()
 		c.userInput.Store(true)
 	}
 	return c.send(pointerEvent(x, y, buttons))
@@ -141,9 +147,9 @@ func (c *Client) wakeKey(sym uint32) error {
 	return c.send(keyEvent(sym, false))
 }
 
-// UserInput reports whether a key or a mouse button went out through this client: KeyEvent,
-// SendKey, CtrlAltDel, or PointerEvent with a button held. Pointer moves, ReleaseAll and the
-// wake keys do not count.
+// UserInput reports whether a key or a mouse button went out through this client: a key press
+// (KeyEvent, SendKey), CtrlAltDel, or PointerEvent with a button held. Pointer moves, key
+// releases, ReleaseAll and the wake keys do not count.
 func (c *Client) UserInput() bool { return c.userInput.Load() }
 
 // ScreenBlack reports whether every pixel of the screen is black, as AMT shows a host screen

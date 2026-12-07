@@ -175,13 +175,17 @@ func TestConsoleOpensWhenSOLIsOn(t *testing.T) {
 		t.Fatal("the view must stay on Console")
 	}
 
-	// Selecting Console again connects a new session in a new terminal.
-	old := h.d.con.term
+	// Selecting Console again connects a new session in a new terminal; the theme override of
+	// the old one lets it go (issue #232).
+	old, oldBox := h.d.con.term, h.d.con.box
 	h.accept(t)
 	h.d.viewSwitch.Tap(viewConsole)
 	recv(t, h.conChanged)
 	if h.d.con.client == nil || h.d.con.term == old || h.dev.SOL.Calls() != 2 {
 		t.Fatalf("reconnect: client %v, new terminal %v, calls %d", h.d.con.client != nil, h.d.con.term != old, h.dev.SOL.Calls())
+	}
+	if oldBox.Content == old || h.d.con.box == oldBox || h.d.con.box.Content != h.d.con.term {
+		t.Fatal("reconnect: the old theme override still holds the old terminal")
 	}
 	recv(t, h.reads)
 	h.peer(t).Disconnect() // a lost connection is an error
@@ -416,7 +420,10 @@ func TestConsoleCtrlAltDelConnectFailureShowsError(t *testing.T) {
 func TestCloseWindowClosesConsole(t *testing.T) {
 	h := newConsoleDevice(t, true)
 	p := h.open(t)
-	c := h.d.con.client
+	c, box, term := h.d.con.client, h.d.con.box, h.d.con.term
+	if box == nil || box.Content != term {
+		t.Fatal("the console theme does not wrap the terminal")
+	}
 	h.d.win.Close()
 	recv(t, h.closed)
 	p.Expect(t, 0x22) // END_SOL
@@ -424,6 +431,11 @@ func TestCloseWindowClosesConsole(t *testing.T) {
 	h.waitEnded(t)
 	if !errors.Is(c.Err(), sol.ErrClosed) || len(h.errs) != 0 {
 		t.Fatalf("err %v, errs %d", c.Err(), len(h.errs))
+	}
+	// Fyne keeps every object the theme override has themed: the closed window's override must
+	// not keep the terminal (issue #232).
+	if box.Content == term || h.d.con.box != nil {
+		t.Fatal("the theme override of the closed window still holds the terminal")
 	}
 	waitStopped(t, h.d)
 }

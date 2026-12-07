@@ -159,7 +159,7 @@ func showPanel(parent fyne.Window, spec panelSpec, build func(p *panel) []fyne.C
 		width = spec.width
 	}
 	p.frame = container.New(&panelLayout{scroll: scroll, width: width}, scroll, container.NewHBox(buttons...))
-	p.pop = widget.NewModalPopUp(container.NewThemeOverride(p.frame, overrideTheme), c)
+	p.pop = widget.NewModalPopUp(pinDesignTheme(p.frame), c)
 	c.SetOnTypedKey(func(e *fyne.KeyEvent) { // nothing has the focus
 		if !p.key(e) && p.prevKey != nil {
 			p.prevKey(e)

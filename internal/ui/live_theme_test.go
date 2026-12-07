@@ -3,10 +3,13 @@ package ui
 import (
 	"fmt"
 	"image/color"
+	"runtime"
 	"testing"
+	"weak"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	models "github.com/device-management-toolkit/go-wsman-messages/v2/pkg/wsman/cim/models"
@@ -327,4 +330,33 @@ func TestAppearanceSwitchesOpenWindows(t *testing.T) {
 		t.Fatalf("stored %q, light %v", h.s.settings.Appearance(), style.IsLight())
 	}
 	check("back to the system", variantOnly(theme.VariantLight, theme.VariantDark))
+}
+
+// TestPinDesignThemeLetsClosedWindowsGo: Fyne up to 2.8.3 keeps every object a ThemeOverride
+// has themed, and with it the window (issue #232). In the design theme, as the app runs,
+// pinDesignTheme adds no override, so the content of a closed window can be collected; in
+// another theme it still pins the design theme.
+func TestPinDesignThemeLetsClosedWindowsGo(t *testing.T) {
+	a := newTestApp(t)
+	a.Settings().SetTheme(style.Theme{})
+	var gone weak.Pointer[canvas.Rectangle]
+	func() {
+		r := canvas.NewRectangle(color.Black)
+		gone = weak.Make(r)
+		w := a.NewWindow("pinned")
+		w.SetContent(pinDesignTheme(container.NewStack(r)))
+		w.Show()
+		w.Close()
+	}()
+	for range 3 {
+		runtime.GC()
+	}
+	if gone.Value() != nil {
+		t.Fatal("the content of the closed window is still referenced")
+	}
+
+	a.Settings().SetTheme(theme.DefaultTheme())
+	if _, ok := pinDesignTheme(container.NewStack()).(*container.ThemeOverride); !ok {
+		t.Fatal("in Fyne's theme the design theme is not pinned")
+	}
 }

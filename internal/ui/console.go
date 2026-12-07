@@ -37,12 +37,13 @@ const (
 
 // serialConsole is the state of the Console view, only touched on the Fyne thread.
 type serialConsole struct {
-	busy       bool               // settings read, question or connect in progress
-	cancel     context.CancelFunc // pending OpenSOL (consent prompt) or nil
-	client     *sol.Client        // running session or nil
-	out        *consoleWriter     // all writes to client: the terminal's keys and Type Clipboard
-	term       *terminal.Terminal // terminal of the last session; nil before the first one
-	cadPending bool               // Ctrl+Alt+Del waits for the KVM connect it started
+	busy       bool                     // settings read, question or connect in progress
+	cancel     context.CancelFunc       // pending OpenSOL (consent prompt) or nil
+	client     *sol.Client              // running session or nil
+	out        *consoleWriter           // all writes to client: the terminal's keys and Type Clipboard
+	term       *terminal.Terminal       // terminal of the last session; nil before the first one
+	box        *container.ThemeOverride // console theme around term; nil before the first session
+	cadPending bool                     // Ctrl+Alt+Del waits for the KVM connect it started
 
 	// run drives the terminal with the session until it ends, writing to out; tests replace it.
 	run       func(term *terminal.Terminal, c *sol.Client, out io.WriteCloser) error
@@ -259,11 +260,11 @@ func (d *DeviceWindow) consoleFailed(err error) {
 func (d *DeviceWindow) startConsole(c *sol.Client) {
 	term := terminal.New()
 	out := newConsoleWriter(c)
-	d.con.term, d.con.client, d.con.out = term, c, out
+	d.releaseConsoleTheme() // the terminal of an earlier session
+	box := container.NewThemeOverride(term, style.ConsoleTheme{Theme: overrideTheme})
+	d.con.term, d.con.box, d.con.client, d.con.out = term, box, c, out
 	pad := layout.NewCustomPaddedLayout(consolePadV, consolePadV, consolePadH, consolePadH)
-	d.consoleStage.Objects = []fyne.CanvasObject{
-		container.New(pad, container.NewThemeOverride(term, style.ConsoleTheme{Theme: overrideTheme})),
-	}
+	d.consoleStage.Objects = []fyne.CanvasObject{container.New(pad, box)}
 	d.consoleStage.Refresh()
 	d.setConsoleStatus(lang.L("Console connected"))
 	d.setKVMControls() // Full Screen of the Console view
@@ -323,6 +324,22 @@ func (d *DeviceWindow) closeConsole() {
 	if c := d.con.client; c != nil {
 		go c.Close() // blocks up to about 2 s for END_SOL
 	}
+}
+
+// releaseConsoleTheme cuts the terminal loose from its theme override once the window has
+// closed or a new session replaces it (issue #232). Fyne up to 2.8.3 never forgets the objects
+// a ThemeOverride has themed, every cell of the terminal included (fyne-io/fyne#6709), and each
+// of them keeps the override and with it the whole terminal alive. With an empty content the
+// override lets go of the terminal; only the cell objects themselves stay with Fyne. Refresh
+// makes the override take the new content.
+func (d *DeviceWindow) releaseConsoleTheme() {
+	box := d.con.box
+	if box == nil {
+		return
+	}
+	d.con.box = nil
+	box.Content = container.NewWithoutLayout()
+	box.Refresh()
 }
 
 // consoleLineEnds turns CR LF and LF into CR, the Return key of a serial terminal.

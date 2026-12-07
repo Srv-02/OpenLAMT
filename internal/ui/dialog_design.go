@@ -57,7 +57,7 @@ func showDesignDialog(parent fyne.Window, spec dialogSpec, build func(d *designD
 	content := container.New(&stackLayout{spec: spec}, body...)
 	frame := style.BindRect(&canvas.Rectangle{StrokeWidth: 1, CornerRadius: style.DialogRadius}, "overlayBackground", style.ColorNameDialogBorder)
 	framed := container.New(&fixedSizeLayout{size: fyne.NewSize(spec.width, spec.height)}, frame, content)
-	d.pop = widget.NewModalPopUp(container.NewThemeOverride(framed, overrideTheme), c)
+	d.pop = widget.NewModalPopUp(pinDesignTheme(framed), c)
 	c.SetOnTypedKey(func(e *fyne.KeyEvent) {
 		if e.Name == fyne.KeyEscape {
 			d.Close()

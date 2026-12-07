@@ -272,6 +272,7 @@ func NewDeviceWindow(a fyne.App, sess *session.Session, name string, st amt.Stat
 		d.shutdown()
 		d.release()
 		d.closeConsole()
+		d.releaseConsoleTheme()
 		d.closeManager()
 		d.disconnectKVM() // last: kvmEnded then only clears state (closed window)
 		if idle {

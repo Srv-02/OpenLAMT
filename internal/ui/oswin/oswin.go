@@ -1,8 +1,8 @@
 // Package oswin makes the few system calls for windows that Fyne has no means for, through
 // driver.NativeWindow: on Windows it keeps a tool window (the on-screen keyboard, issue #245)
-// above a device window in full screen, on macOS it measures what the system slides down over a
-// full screen window. Everything here is best effort: where a call is not available or fails,
-// nothing happens.
+// above a device window in full screen, on macOS it reads the system's full screen of a window
+// and the title bar the system slides over it (FullScreenState). Everything here is best effort:
+// where a call is not available or fails, nothing happens.
 package oswin
 
 import (
@@ -26,16 +26,24 @@ func KeepAbove(tool, owner fyne.Window) {
 	keepAbove(tc, oc)
 }
 
-// FullScreenRevealHeight is the height, in Fyne units of w, of what macOS slides down over the
-// top of a full screen window when the pointer reaches the top edge: the menu bar and the window's
-// title bar. It is 0 elsewhere. Call it on the Fyne thread.
-func FullScreenRevealHeight(w fyne.Window) float32 {
-	pt := revealHeight()
+// FullScreenState reports whether w is in the system's full screen and how far, in Fyne units
+// of w, the window's title bar reaches down over its content. In full screen macOS hides the
+// title bar and slides it down over the top of the content while the pointer is at the top edge;
+// a title bar that stays shown above the content, as in a normal window, gives 0. Only macOS
+// answers (FullScreenPolled); elsewhere it is false and 0. Call it on the Fyne thread.
+func FullScreenState(w fyne.Window) (full bool, overlap float32) {
+	nw, ok := w.(driver.NativeWindow)
+	if !ok {
+		return false, 0
+	}
+	var c any
+	nw.RunNative(func(ctx any) { c = ctx })
+	full, pt := fullScreenState(c)
 	if pt <= 0 {
-		return 0
+		return full, 0
 	}
 	if s := w.Canvas().Scale(); s > 0 {
-		return pt / s
+		return full, pt / s
 	}
-	return pt
+	return full, pt
 }

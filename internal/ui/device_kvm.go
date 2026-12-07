@@ -641,29 +641,48 @@ func (d *DeviceWindow) fullScreenAllowed() bool {
 	return d.kvmClient != nil
 }
 
-// barRevealGap is the space between what macOS slides down at the top edge in full screen and
-// the full screen bar below it.
-const barRevealGap float32 = 4
+// fullScreenPoll is how often the device window reads the system's full screen on macOS: often
+// enough that the full screen bar follows the title bar sliding down at the top edge.
+const fullScreenPoll = 50 * time.Millisecond
 
-// macRevealFallback is the height of what macOS slides down when it cannot be measured.
-const macRevealFallback float32 = 52
+// pollFullScreen calls sync on the Fyne thread every fullScreenPoll until the returned stop is
+// called.
+func pollFullScreen(sync func()) (stop func()) {
+	t := time.NewTicker(fullScreenPoll)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				fyne.Do(sync)
+			}
+		}
+	}()
+	return func() { t.Stop(); close(done) }
+}
 
-// fullScreenBarTop is the distance of the full screen bar from the top edge: 0, on macOS below
-// the title bar and menu bar that the system slides down over the top of a full screen window
-// when the pointer reaches the edge (they covered the bar there).
-func (d *DeviceWindow) fullScreenBarTop() float32 {
-	if d.goos != "darwin" {
-		return 0
+// syncFullScreen follows the system's full screen on macOS (polled, pollFullScreen). The green
+// button and Ctrl+Cmd+F enter and leave it without the app: a change there counts as Full Screen
+// or Exit Full Screen; a change the app made itself is already its own state. In full screen the
+// bar moves down while macOS shows the title bar over the top edge, and back when it hides.
+func (d *DeviceWindow) syncFullScreen() {
+	if d.closed {
+		return
 	}
-	h := d.revealHeight
-	if h == nil {
-		h = func() float32 { return oswin.FullScreenRevealHeight(d.win) }
+	read := d.fullScreenState
+	if read == nil {
+		read = func() (bool, float32) { return oswin.FullScreenState(d.win) }
 	}
-	top := h()
-	if top <= 0 { // not measured: a menu bar of 24 and a title bar of 28 points (macOS 11 and later)
-		top = macRevealFallback
+	full, overlap := read()
+	if full != d.sysFullScreen {
+		d.sysFullScreen = full
+		d.setFullScreen(full) // nothing if the app is there already, or without a session
 	}
-	return top + barRevealGap
+	if d.fullScreen {
+		d.bar.setTop(overlap)
+	}
 }
 
 // setFullScreen shows only the stages with the drag bar on top (every key goes to the remote,
@@ -679,7 +698,7 @@ func (d *DeviceWindow) setFullScreen(on bool) {
 		d.raiseWindow()
 	}
 	if on {
-		d.bar.setTop(d.fullScreenBarTop())
+		d.bar.setTop(0)    // on the top edge; syncFullScreen moves it below a title bar over it
 		d.view.setScale(0) // full screen always fits (gesamtdesign: no Scale in the bar)
 		d.stage.RemoveAll()
 		d.win.SetContent(container.NewStack(d.kvmStage, d.consolePane, d.barLayer))

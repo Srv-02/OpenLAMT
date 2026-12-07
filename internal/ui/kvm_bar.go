@@ -26,10 +26,9 @@ const (
 type dragBar struct {
 	widget.BaseWidget
 	content fyne.CanvasObject
-	frame   *fyne.Container // the background; its padding depends on top
-	width   float32         // available width, set by barLayout
-	x       float32         // left edge once dragged
-	top     float32         // distance from the top edge (setTop)
+	width   float32 // available width, set by barLayout
+	x       float32 // left edge once dragged
+	top     float32 // distance from the top edge (setTop): 0, on macOS the title bar over it
 	moved   bool
 }
 
@@ -44,30 +43,19 @@ func newDragBar(items ...fyne.CanvasObject) *dragBar {
 
 func (b *dragBar) CreateRenderer() fyne.WidgetRenderer {
 	bg := style.BindRect(&canvas.Rectangle{StrokeWidth: 1, CornerRadius: barRadius}, style.ColorNameToolbar, style.ColorNameGroupDivider)
-	b.frame = container.New(b.frameLayout(), bg)
-	return widget.NewSimpleRenderer(container.NewStack(b.frame, b.content))
+	// The rectangle reaches above the top edge, so only the lower corners show as rounded.
+	top := container.New(layout.NewCustomPaddedLayout(-barRadius, 0, 0, 0), bg)
+	return widget.NewSimpleRenderer(container.NewStack(top, b.content))
 }
 
-// frameLayout lets the background reach above the top edge, so only the lower corners show as
-// rounded; below the edge (top > 0) all four corners show.
-func (b *dragBar) frameLayout() fyne.Layout {
-	if b.top > 0 {
-		return layout.NewCustomPaddedLayout(0, 0, 0, 0)
-	}
-	return layout.NewCustomPaddedLayout(-barRadius, 0, 0, 0)
-}
-
-// setTop puts the bar top units below the top edge. On macOS the bar sits below what the system
-// slides down at the top edge in full screen (title bar and menu bar), which would cover it.
+// setTop puts the bar top units below the top edge of its layer. On macOS that is the height of
+// the title bar while the system shows it over the top of a full screen window (pointer at the
+// top edge), so the bar stays attached to the title bar instead of being covered; otherwise 0.
 func (b *dragBar) setTop(top float32) {
 	if top == b.top {
 		return
 	}
 	b.top = top
-	if b.frame != nil {
-		b.frame.Layout = b.frameLayout()
-		b.frame.Refresh()
-	}
 	b.place()
 }
 

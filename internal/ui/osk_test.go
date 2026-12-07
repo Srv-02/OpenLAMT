@@ -481,7 +481,6 @@ func TestOSKOwnWindow(t *testing.T) {
 func TestOSKNoUndockInMacFullScreen(t *testing.T) {
 	h, _ := oskHarness(t)
 	d := h.d
-	d.revealHeight = func() float32 { return 0 }
 	test.Tap(d.oskDock.buttons[0]) // Undock
 	d.setFullScreen(true)
 	if !d.oskWinShown || d.oskUndock.Disabled() {

@@ -154,8 +154,9 @@ jobs:
 
       - name: Build openlamt-mcp
         # The MCP server is a plain binary without Fyne and without cgo. It ships as its own
-        # archive with LICENSE and NOTICE. The app's update check looks only for
-        # OpenLAMT-<tag>-<platform> assets, so it never picks these.
+        # archive with LICENSE and NOTICE, in its own build artifact (mcp-dist, not dist). The
+        # app's update check looks only for OpenLAMT-<tag>-<platform> assets, so it never
+        # picks these.
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
@@ -182,7 +183,8 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
-          archive="dist/openlamt-mcp-${TAG}-${PLATFORM}.tar.gz"
+          mkdir -p mcp-dist
+          archive="mcp-dist/openlamt-mcp-${TAG}-${PLATFORM}.tar.gz"
           tar -C mcp-stage -czf "$archive" openlamt-mcp LICENSE NOTICE
           tar -tzvf "$archive"
 
@@ -192,7 +194,8 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         shell: pwsh
         run: |
-          $archive = "dist/openlamt-mcp-$env:TAG-$env:PLATFORM.zip"
+          New-Item -ItemType Directory -Force -Path mcp-dist | Out-Null
+          $archive = "mcp-dist/openlamt-mcp-$env:TAG-$env:PLATFORM.zip"
           Compress-Archive -Path mcp-stage/openlamt-mcp.exe, mcp-stage/LICENSE, mcp-stage/NOTICE -DestinationPath $archive
           Get-Item $archive
 
@@ -262,13 +265,6 @@ jobs:
             echo "The disk image failed verification" >&2
             exit 1
           fi
-      - name: Create archive (macOS)
-        # Bridge release: versions up to v1.1.1 look only for the .zip. Dropped in the release
-        # after the bridge release (issue #60).
-        if: runner.os == 'macOS'
-        env:
-          PLATFORM: ${{ matrix.platform }}
-        run: ditto -c -k --keepParent OpenLAMT.app "dist/OpenLAMT-${TAG}-${PLATFORM}.zip"
 
       - name: Build executable (Windows)
         if: runner.os == 'Windows'
@@ -336,11 +332,18 @@ jobs:
           test -f "$RUNNER_TEMP/squashfs-root/openlamt.png"
           test -x "$RUNNER_TEMP/squashfs-root/usr/bin/openlamt"
 
+      # One artifact per kind: the app for this platform, and the MCP server.
       - uses: actions/upload-artifact@v7
         if: env.SAVE_CACHE != 'true'
         with:
           name: OpenLAMT-${{ matrix.platform }}
           path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: env.SAVE_CACHE != 'true'
+        with:
+          name: openlamt-mcp-${{ matrix.platform }}
+          path: mcp-dist/*
           if-no-files-found: error
 
   release:
@@ -354,10 +357,16 @@ jobs:
       - uses: actions/checkout@v7
         with:
           sparse-checkout: release-notes
+      # The release gets the files of both kinds of build artifacts: app and MCP server.
       - uses: actions/download-artifact@v8
         with:
           path: dist
           pattern: OpenLAMT-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: openlamt-mcp-*
           merge-multiple: true
       - name: Create GitHub release
         env:

@@ -247,7 +247,7 @@ func TestDownloadNeverOverwrites(t *testing.T) {
 func TestDownloadWithoutDigest(t *testing.T) {
 	srv := assetServer(t, []byte("x"))
 	dir := t.TempDir()
-	p, err := Checker{}.Download(context.Background(), Asset{Name: "OpenLAMT-v0.2.0-macos-arm64.zip", URL: srv.URL + "/pkg"}, dir)
+	p, err := Checker{}.Download(context.Background(), Asset{Name: "OpenLAMT-v0.2.0-macos-arm64.dmg", URL: srv.URL + "/pkg"}, dir)
 	if err != nil || filepath.Dir(p) != dir {
 		t.Fatalf("%s %v", p, err)
 	}

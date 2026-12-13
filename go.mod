@@ -11,7 +11,7 @@ require (
 	github.com/fyne-io/oksvg v0.2.1-0.20260918172519-a9af55fa95d9
 	github.com/fyne-io/terminal v0.0.0-20261023210238-45431670057e
 	github.com/go-gl/glfw/v3.4/glfw v0.1.0-pre.2
-	github.com/google/jsonschema-go v0.4.3
+	github.com/google/jsonschema-go v0.4.4
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/ncruces/zenity v0.10.15
 	github.com/sirupsen/logrus v1.10.2
